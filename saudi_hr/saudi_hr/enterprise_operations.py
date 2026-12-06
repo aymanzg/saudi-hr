@@ -73,6 +73,7 @@ MOBILE_LEAVE_REQUEST_LABELS = {
 	"leave_without_pay": "إجازة بدون راتب",
 	"exit_permission": "إذن خروج",
 	"late_early": "تأخر / انصراف مبكر",
+	"exam_leave": "إجازة اختبارات",
 	"hour_leave": "استئذان",
 }
 

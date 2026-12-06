@@ -116,6 +116,27 @@ class TestMobileLeaveRequests(FrappeTestCase):
 		self.assertEqual(stored.workflow_state, "Pending Supervisor Review")
 		self.assertEqual(stored.total_days, 1)
 
+	def test_exam_leave_is_offered_without_a_balance(self):
+		option = api_module._get_leave_options(self.employee)["exam_leave"]
+
+		self.assertEqual(option["doctype"], "Mobile Leave Request")
+		self.assertNotIn("balance", option)
+
+	def test_exam_leave_saves_with_no_leave_balance_left(self):
+		"""Exam days draw on no balance, so an empty one does not block them."""
+		self._exhaust_annual_leave()
+		self.assertLessEqual(get_annual_leave_balance(self.employee)["balance"], 0)
+
+		result = self._submit("exam_leave", end_date=add_days(self.day, 2), reason="final exams")
+
+		self.assertEqual(result["doctype"], "Mobile Leave Request")
+		stored = frappe.db.get_value(
+			"Mobile Leave Request", result["name"], ["request_type", "total_days"], as_dict=True
+		)
+		self.assertEqual(stored.request_type, "exam_leave")
+		self.assertEqual(stored.total_days, 3)
+		self.assertEqual(api_module.MOBILE_LEAVE_REQUEST_LABELS["exam_leave"], "Exam Leave / إجازة اختبارات")
+
 	def test_a_punch_correction_needs_the_corrected_time(self):
 		"""Without a time there is nothing to correct to.
 

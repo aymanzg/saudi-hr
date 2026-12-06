@@ -976,6 +976,11 @@ def _get_leave_options(employee):
 			"label": "Late Arrival / Early Departure / تأخير / انصراف مبكر",
 			"doctype": "Mobile Leave Request",
 		},
+		# exam days (م.115): no balance to draw from, so it is always requestable
+		"exam_leave": {
+			"label": "Exam Leave / إجازة اختبارات",
+			"doctype": "Mobile Leave Request",
+		},
 	}
 
 
@@ -1092,7 +1097,7 @@ def _build_mobile_leave_doc(employee, profile, request_type, attachments, payloa
 			}
 		)
 
-	if request_type in ("leave_without_pay", "exit_permission", "late_early"):
+	if request_type in ("leave_without_pay", "exit_permission", "late_early", "exam_leave"):
 		return frappe.get_doc(
 			{
 				"doctype": "Mobile Leave Request",
@@ -1912,6 +1917,7 @@ MOBILE_LEAVE_REQUEST_LABELS = {
 	"leave_without_pay": "Leave Without Pay / إجازة بدون راتب",
 	"exit_permission": "Exit Permission / إذن خروج",
 	"late_early": "Late / Early Departure / تأخر / انصراف مبكر",
+	"exam_leave": "Exam Leave / إجازة اختبارات",
 }
 
 

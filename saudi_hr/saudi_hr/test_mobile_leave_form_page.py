@@ -62,6 +62,7 @@ class TestMobileLeaveFormPage(FrappeTestCase):
 
 	def test_the_form_offers_the_new_request_types(self):
 		self.assertIn('value="emergency_leave"', self.html)
+		self.assertIn('value="exam_leave"', self.html)
 		self.assertNotIn('<option value="punch_correction"', self.html)
 		self.assertIn('id="panel-punch-correction"', self.html)
 		self.assertIn("pickNewRequest('punch-correction')", self.html)
@@ -138,7 +139,7 @@ class TestMobileLeaveFormPage(FrappeTestCase):
 			"emergency_remaining", "emergency_gate_warning", "emergency_quota_warning",
 			"emergency_days_short", "current_checkin", "current_checkout", "no_checkin_found",
 			"corrected_time_label", "corrected_out_time_label", "corrected_time_required",
-			"future_date_not_allowed",
+			"future_date_not_allowed", "leave_exam",
 		))
 		keys = {
 			group0 or group1
@@ -146,7 +147,7 @@ class TestMobileLeaveFormPage(FrappeTestCase):
 				r't\("(%s)"\)|data-i18n-key="(%s)"' % (alt, alt), search_space
 			)
 		}
-		self.assertEqual(len(keys), 14, sorted(keys))
+		self.assertEqual(len(keys), 15, sorted(keys))
 		for key in keys:
 			self.assertEqual(shared.count(f"{key}:"), 2, f"{key} needs an ar and an en label")
 

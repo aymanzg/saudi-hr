@@ -77,7 +77,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Request Type / نوع الطلب",
-   "options": "emergency_leave\nleave_without_pay\nexit_permission\nlate_early",
+   "options": "emergency_leave\nleave_without_pay\nexit_permission\nlate_early\nexam_leave",
    "reqd": 1
   },
   {
@@ -117,9 +117,9 @@
   },
   {
    "fieldname": "workflow_state",
-   "fieldtype": "Select",
+   "fieldtype": "Link",
    "label": "Status",
-   "options": "Draft\nPending Manager Approval\nPending HR Approval\nApproved\nRejected",
+   "options": "Workflow State",
    "read_only": 1
   },
   {
@@ -134,7 +134,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-14 00:00:00.000000",
+ "modified": "2026-12-06 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Saudi HR",
  "name": "Mobile Leave Request",
