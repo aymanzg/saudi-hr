@@ -1433,19 +1433,52 @@ function loadInlineAttendanceEmployees() {
 			order_by: "employee_name asc"
 		},
 		callback: function(r) {
-			var rows = r.message || [];
-			empSel.innerHTML = "";
-			rows.forEach(function(e) {
-				var opt = document.createElement("option");
-				opt.value = e.name;
+			INLINE_ATT_EMPLOYEES = (r.message || []).map(function(e) {
 				var label = e.employee_name ? (e.employee_name + " - " + e.name) : e.name;
 				if (e.status && e.status !== "Active") label += " (غير فعال)";
-				opt.textContent = label;
-				empSel.appendChild(opt);
+				return {name: e.name, label: label, key: inlineAttSearchKey(e.employee_name + " " + e.name)};
 			});
-			if (selected && rows.some(function(e) { return e.name === selected; })) empSel.value = selected;
+			filterInlineAttendanceEmployees(selected);
 		}
 	});
+}
+
+var INLINE_ATT_EMPLOYEES = [];
+
+/* Arabic spellings vary (أحمد / احمد, فاطمة / فاطمه), so both sides are
+   folded the same way before matching. */
+function inlineAttSearchKey(text) {
+	return String(text || "").toLowerCase()
+		.replace(/[\u064B-\u0652\u0640]/g, "")
+		.replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي")
+		.replace(/\s+/g, " ").trim();
+}
+
+/* Narrows the employee list to names or numbers containing every typed word. */
+function filterInlineAttendanceEmployees(keepSelected) {
+	var empSel = document.getElementById("inline-att-employee");
+	if (!empSel) return;
+	var input = document.getElementById("inline-att-employee-search");
+	var words = inlineAttSearchKey(input ? input.value : "").split(" ").filter(Boolean);
+	var selected = keepSelected || empSel.value;
+	var matches = INLINE_ATT_EMPLOYEES.filter(function(e) {
+		return words.every(function(w) { return e.key.indexOf(w) !== -1; });
+	});
+	empSel.innerHTML = "";
+	if (!matches.length) {
+		var none = document.createElement("option");
+		none.value = "";
+		none.textContent = "لا يوجد موظف بهذا الاسم";
+		empSel.appendChild(none);
+		return;
+	}
+	matches.forEach(function(e) {
+		var opt = document.createElement("option");
+		opt.value = e.name;
+		opt.textContent = e.label;
+		empSel.appendChild(opt);
+	});
+	if (selected && matches.some(function(e) { return e.name === selected; })) empSel.value = selected;
 }
 
 function hideInlineAttendanceReport() {

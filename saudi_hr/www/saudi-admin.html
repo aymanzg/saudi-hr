@@ -336,6 +336,7 @@
 						<form id="inline-att-report-form" class="saudi-toolbar" style="flex-wrap:wrap;align-items:flex-end;" onsubmit="return false;">
 							<div class="saudi-field">
 								<label>الموظف</label>
+								<input type="search" id="inline-att-employee-search" class="saudi-input" style="min-width:220px;margin-bottom:6px;" placeholder="ابحث بالاسم أو الرقم" oninput="filterInlineAttendanceEmployees()" autocomplete="off">
 								<select id="inline-att-employee" class="saudi-select" style="min-width:220px;"></select>
 								<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:normal;font-size:13px;">
 									<input type="checkbox" id="inline-att-include-inactive" onchange="loadInlineAttendanceEmployees()">
@@ -923,7 +924,7 @@
 {% endblock %}
 
 {% block script %}
-<script src="/assets/saudi_hr/js/saudi_portal.js?v=20261207"></script>
+<script src="/assets/saudi_hr/js/saudi_portal.js?v=20261207b"></script>
 <script>
 /* ═══ Page state ═══════════════════════════════════════════════════════════ */
 /* Rendered into a JavaScript literal, so the booleans are written as JS */
