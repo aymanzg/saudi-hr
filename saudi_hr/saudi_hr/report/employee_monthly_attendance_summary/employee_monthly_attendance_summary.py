@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate
+from frappe.utils import cint, cstr, flt, getdate
 
 from saudi_hr.saudi_hr.admin_api import _attendance_days
+
+REPORT_NAME = "Employee Monthly Attendance Summary"
 
 
 def execute(filters=None):
@@ -90,6 +92,8 @@ def execute(filters=None):
 			"overtime_hours": overtime or 0,
 			"leave_type": reason if key == "on_leave" else "",
 			"remarks": view.get("remarks") or reason or "",
+			# not a column: lets the Excel export colour the day
+			"status_key": key,
 		}
 		data.append(row)
 
@@ -155,3 +159,181 @@ def get_columns():
 		{"fieldname": "leave_type", "label": _("Leave Type / نوع الإجازة"), "fieldtype": "Data", "width": 160},
 		{"fieldname": "remarks", "label": _("Remarks / ملاحظات"), "fieldtype": "Data", "width": 200},
 	]
+
+
+# ─── Excel export ─────────────────────────────────────────────────────────────
+
+STATUS_KEY_LABELS = {"weekly_off": "عطلة أسبوعية", "holiday": "عطلة رسمية"}
+# status_key -> (fill, font colour) for the day's row
+STATUS_KEY_STYLES = {
+	"missing": ("FDE2E1", "9B1C1C"),
+	"absent": ("FDE2E1", "9B1C1C"),
+	"on_leave": ("FEF3C7", "92400E"),
+	"weekly_off": ("EEF0F3", "4B5563"),
+	"holiday": ("EEF0F3", "4B5563"),
+}
+TOTAL_COLUMNS = ("worked_hours", "late_minutes", "early_exit_minutes", "overtime_hours")
+INDICATOR_FILLS = {"blue": "DBEAFE", "green": "DCFCE7", "red": "FDE2E1", "orange": "FEF3C7", "gray": "EEF0F3"}
+
+
+def _arabic(text):
+	"""The Arabic half of a bilingual "English / عربي" label."""
+	text = cstr(text)
+	return text.rsplit(" / ", 1)[-1].strip() if " / " in text else text.strip()
+
+
+@frappe.whitelist()
+def download_excel(employee: str, from_date: str, to_date: str):
+	"""The report as a formatted Excel workbook for one employee and period."""
+	if not frappe.get_doc("Report", REPORT_NAME).is_permitted():
+		frappe.throw(_("You are not allowed to view this report / ليس لديك صلاحية لعرض هذا التقرير"), frappe.PermissionError)
+	filters = frappe._dict(employee=employee, from_date=from_date, to_date=to_date)
+	columns, data, _message, _chart, summary = execute(filters)
+	employee_name = frappe.db.get_value("Employee", employee, "employee_name") or employee
+
+	frappe.response["filename"] = f"attendance-{employee}-{from_date}-{to_date}.xlsx"
+	frappe.response["filecontent"] = build_excel(columns, data, summary, employee_name, filters).getvalue()
+	frappe.response["type"] = "binary"
+
+
+def build_excel(columns, data, summary, employee_name, filters):
+	from io import BytesIO
+
+	from openpyxl import Workbook
+	from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+	from openpyxl.utils import get_column_letter
+
+	book = Workbook()
+	sheet = book.active
+	sheet.title = "الحضور"
+	sheet.sheet_view.rightToLeft = True
+	sheet.sheet_view.showGridLines = False
+
+	count = len(columns)
+	last = get_column_letter(count)
+	thin = Side(style="thin", color="C9CED6")
+	border = Border(left=thin, right=thin, top=thin, bottom=thin)
+	center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+	right = Alignment(horizontal="right", vertical="center", wrap_text=True)
+	brand = "1F4E78"
+
+	# title and period
+	sheet.merge_cells(f"A1:{last}1")
+	title = sheet["A1"]
+	title.value = "تقرير الحضور الشهري للموظف"
+	title.font = Font(bold=True, size=16, color="FFFFFF")
+	title.fill = PatternFill("solid", fgColor=brand)
+	title.alignment = center
+	sheet.row_dimensions[1].height = 30
+	sheet.merge_cells(f"A2:{last}2")
+	sub = sheet["A2"]
+	sub.value = f"{employee_name} ({filters.employee})   |   الفترة من {filters.from_date} إلى {filters.to_date}"
+	sub.font = Font(bold=True, size=11, color=brand)
+	sub.alignment = center
+	sheet.row_dimensions[2].height = 22
+
+	# summary cards: label over value, two cells wide each
+	row = 4
+	per_row = max(count // 2, 1)
+	for index, item in enumerate(summary or []):
+		line, slot = divmod(index, per_row)
+		label_row = row + line * 2
+		col = slot * 2 + 1
+		fill = PatternFill("solid", fgColor=INDICATOR_FILLS.get(item.get("indicator"), "EEF0F3"))
+		for r_offset, value, font in (
+			(0, _arabic(item.get("label")), Font(size=9, color="4B5563")),
+			(1, item.get("value"), Font(bold=True, size=12, color="111827")),
+		):
+			sheet.merge_cells(start_row=label_row + r_offset, start_column=col, end_row=label_row + r_offset, end_column=col + 1)
+			cell = sheet.cell(row=label_row + r_offset, column=col, value=value)
+			cell.font = font
+			cell.alignment = center
+			sheet.row_dimensions[label_row + r_offset].height = 16 if r_offset == 0 else 24
+			for c in (col, col + 1):
+				target = sheet.cell(row=label_row + r_offset, column=c)
+				target.fill = fill
+				target.border = border
+	lines = -(-len(summary or []) // per_row)
+	header_row = row + lines * 2 + 1
+
+	# the day table
+	for index, column in enumerate(columns, start=1):
+		cell = sheet.cell(row=header_row, column=index, value=_arabic(column.get("label")))
+		cell.font = Font(bold=True, color="FFFFFF")
+		cell.fill = PatternFill("solid", fgColor=brand)
+		cell.alignment = center
+		cell.border = border
+		sheet.column_dimensions[get_column_letter(index)].width = max(12, min(32, cint(column.get("width") or 100) // 7))
+	sheet.row_dimensions[header_row].height = 28
+
+	stripe = PatternFill("solid", fgColor="F7F9FC")
+	totals = {key: 0.0 for key in TOTAL_COLUMNS}
+	for offset, record in enumerate(data):
+		r = header_row + 1 + offset
+		key = record.get("status_key") or ""
+		style = STATUS_KEY_STYLES.get(key)
+		fill = PatternFill("solid", fgColor=style[0]) if style else (stripe if offset % 2 else None)
+		for index, column in enumerate(columns, start=1):
+			fieldname = column["fieldname"]
+			value = record.get(fieldname)
+			fieldtype = column.get("fieldtype")
+			if fieldname == "status":
+				value = STATUS_KEY_LABELS.get(cstr(value), _arabic(value))
+			elif fieldname in ("day", "day_type", "leave_type", "remarks"):
+				value = _arabic(value)
+			elif fieldtype == "Date" and value:
+				value = getdate(value)
+			elif fieldtype in ("Float", "Int"):
+				value = flt(value, 2) if fieldtype == "Float" else cint(value)
+				if fieldname in totals:
+					totals[fieldname] += flt(value)
+				if not value:
+					value = None
+			cell = sheet.cell(row=r, column=index, value=value if value != "" else None)
+			cell.border = border
+			cell.alignment = right if fieldtype in ("Data", "Link") else center
+			if fieldtype == "Date":
+				cell.number_format = "yyyy-mm-dd"
+			elif fieldtype == "Float":
+				cell.number_format = "0.00"
+			if fill:
+				cell.fill = fill
+			if style:
+				cell.font = Font(color=style[1])
+			if fieldname in ("late_minutes", "early_exit_minutes") and value:
+				cell.font = Font(bold=True, color="B45309")
+
+	# totals
+	total_row = header_row + 1 + len(data)
+	total_fill = PatternFill("solid", fgColor="E5ECF6")
+	for index, column in enumerate(columns, start=1):
+		fieldname = column["fieldname"]
+		value = None
+		if index == 1:
+			value = "الإجمالي"
+		elif fieldname in totals:
+			value = round(totals[fieldname], 2)
+		cell = sheet.cell(row=total_row, column=index, value=value)
+		cell.font = Font(bold=True, color=brand)
+		cell.fill = total_fill
+		cell.border = border
+		cell.alignment = center
+		if column.get("fieldtype") == "Float":
+			cell.number_format = "0.00"
+
+	sheet.freeze_panes = sheet.cell(row=header_row + 1, column=1)
+	if data:
+		sheet.auto_filter.ref = f"A{header_row}:{last}{header_row + len(data)}"
+	sheet.print_title_rows = f"{header_row}:{header_row}"
+	sheet.page_setup.orientation = "landscape"
+	sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+	sheet.page_setup.fitToWidth = 1
+	sheet.page_setup.fitToHeight = 0
+	sheet.sheet_properties.pageSetUpPr.fitToPage = True
+	sheet.print_options.horizontalCentered = True
+	sheet.page_margins.left = sheet.page_margins.right = 0.3
+
+	output = BytesIO()
+	book.save(output)
+	output.seek(0)
+	return output

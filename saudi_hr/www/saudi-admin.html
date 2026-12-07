@@ -349,6 +349,7 @@
 							<div style="display:flex;gap:8px;align-self:flex-end;margin-bottom:16px;">
 								<button type="button" class="saudi-btn saudi-btn--primary" data-action="run-inline-attendance-report">عرض التقرير</button>
 								<button type="button" class="saudi-btn" data-action="export-inline-attendance-report">طباعة / PDF</button>
+								<button type="button" class="saudi-btn" data-action="export-inline-attendance-excel">تصدير Excel</button>
 							</div>
 						</form>
 						<div id="inline-att-summary" class="saudi-stats" style="flex-wrap:wrap;"></div>
@@ -1011,6 +1012,7 @@ document.addEventListener("DOMContentLoaded", function () {
 			case "hide-inline-attendance-report": hideInlineAttendanceReport(); break;
 			case "run-inline-attendance-report": runInlineAttendanceReport(); break;
 			case "export-inline-attendance-report": exportInlineAttendanceReportPdf(); break;
+			case "export-inline-attendance-excel": exportInlineAttendanceReportExcel(); break;
 			case "run-monthly-sheet": runMonthlySheet(trigger.getAttribute("data-view")); break;
 			case "print-monthly-sheet": printMonthlySheet(); break;
 		}

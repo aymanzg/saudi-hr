@@ -1473,7 +1473,76 @@ function runInlineAttendanceReport() {
 	});
 }
 
+/* Frappe's export_query only writes Excel or CSV, so the PDF is the report
+   printed from its own window; the print dialog saves it as PDF. */
+var INLINE_ATT_COLUMNS = [
+	["attendance_date", "التاريخ"], ["day", "اليوم"], ["status", "الحالة"], ["day_type", "نوع اليوم"],
+	["shift_type", "الوردية"], ["attendance_location", "الموقع"], ["in_time", "دخول"], ["out_time", "خروج"],
+	["worked_hours", "ساعات العمل"], ["late_minutes", "دقائق التأخر"], ["early_exit_minutes", "الخروج المبكر"],
+	["overtime_hours", "إضافي"], ["leave_type", "نوع الإجازة"], ["remarks", "ملاحظات"]
+];
+
+function inlineAttEsc(value) {
+	return String(value === undefined || value === null ? "" : value)
+		.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function inlineAttendancePrintHtml(employeeLabel, fromDate, toDate, res) {
+	var summary = (res.report_summary || []).map(function (s) {
+		return "<td><div class='label'>" + inlineAttEsc(s.label) + "</div><div class='value'>"
+			+ inlineAttEsc(s.value === undefined || s.value === null ? "-" : s.value) + "</div></td>";
+	}).join("");
+	var head = INLINE_ATT_COLUMNS.map(function (c) { return "<th>" + c[1] + "</th>"; }).join("");
+	var rows = (res.result || []).filter(function (row) { return row && !Array.isArray(row); });
+	var body = rows.length ? rows.map(function (row) {
+		return "<tr>" + INLINE_ATT_COLUMNS.map(function (c) { return "<td>" + inlineAttEsc(row[c[0]]) + "</td>"; }).join("") + "</tr>";
+	}).join("") : "<tr><td colspan='" + INLINE_ATT_COLUMNS.length + "'>لا توجد بيانات</td></tr>";
+	return "<h3>تقرير الحضور الشهري للموظف</h3>"
+		+ "<p>الموظف: <b>" + inlineAttEsc(employeeLabel) + "</b> &nbsp; الفترة: <b dir='ltr'>" + inlineAttEsc(fromDate)
+		+ "</b> إلى <b dir='ltr'>" + inlineAttEsc(toDate) + "</b></p>"
+		+ (summary ? "<table class='summary'><tr>" + summary + "</tr></table>" : "")
+		+ "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>";
+}
+
 function exportInlineAttendanceReportPdf() {
+	var select = document.getElementById("inline-att-employee");
+	var emp = select.value;
+	var fromDate = document.getElementById("inline-att-from").value;
+	var toDate = document.getElementById("inline-att-to").value;
+	if (!emp || !fromDate || !toDate) {
+		showToast(t("select_employee") || "Select Employee", "error");
+		return;
+	}
+	var option = select.options && select.selectedIndex >= 0 ? select.options[select.selectedIndex] : null;
+	var employeeLabel = option ? option.text : emp;
+	// opened before the call so the browser treats it as the click's own window
+	var win = window.open("", "_blank");
+	if (!win) return;
+	win.document.write("<!doctype html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><title>تقرير الحضور</title></head><body>...</body></html>");
+	frappe.call({
+		method: "frappe.desk.query_report.run",
+		args: { report_name: "Employee Monthly Attendance Summary", filters: {employee: emp, from_date: fromDate, to_date: toDate} },
+		callback: function (r) {
+			var css = "body{font-family:Tahoma,Arial,sans-serif;margin:16px;color:#111;}h3{margin:0 0 6px;}"
+				+ "table{border-collapse:collapse;width:100%;font-size:11px;margin-top:8px;}th,td{border:1px solid #999;padding:3px 5px;text-align:right;}"
+				+ "th{background:#eee;}tr{page-break-inside:avoid;}table.summary td{background:#f7f7f7;}"
+				+ ".label{font-size:10px;color:#555;}.value{font-weight:bold;font-size:13px;}"
+				+ "@page{size:A4 landscape;margin:10mm;}";
+			win.document.title = "تقرير الحضور - " + employeeLabel;
+			win.document.body.innerHTML = inlineAttendancePrintHtml(employeeLabel, fromDate, toDate, r.message || {});
+			var sheet = win.document.createElement("style");
+			sheet.textContent = css;
+			win.document.head.appendChild(sheet);
+			win.document.close();
+			win.focus();
+			win.print();
+		},
+		error: function () { win.close(); }
+	});
+}
+
+/* A formatted workbook built on the server, downloaded as a file. */
+function exportInlineAttendanceReportExcel() {
 	var emp = document.getElementById("inline-att-employee").value;
 	var fromDate = document.getElementById("inline-att-from").value;
 	var toDate = document.getElementById("inline-att-to").value;
@@ -1481,14 +1550,11 @@ function exportInlineAttendanceReportPdf() {
 		showToast(t("select_employee") || "Select Employee", "error");
 		return;
 	}
-	var url = "/api/method/frappe.desk.query_report.export_query?";
-	url += "report_name=" + encodeURIComponent("Employee Monthly Attendance Summary");
-	url += "&file_format_type=PDF";
-	url += "&filters=" + encodeURIComponent(JSON.stringify({employee: emp, from_date: fromDate, to_date: toDate}));
-	url += "&visible_idx=" + encodeURIComponent("[]");
-	window.open(url, "_blank");
+	window.location.href = "/api/method/saudi_hr.saudi_hr.report.employee_monthly_attendance_summary.employee_monthly_attendance_summary.download_excel"
+		+ "?employee=" + encodeURIComponent(emp)
+		+ "&from_date=" + encodeURIComponent(fromDate)
+		+ "&to_date=" + encodeURIComponent(toDate);
 }
-
 
 function openMissingCheckoutViolationsModal() {
 	if (typeof frappe === "undefined" || !frappe.ui || typeof frappe.ui.Dialog !== "function") {
