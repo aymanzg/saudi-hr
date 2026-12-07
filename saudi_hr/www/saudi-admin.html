@@ -333,28 +333,33 @@
 						<button type="button" class="saudi-btn" data-action="hide-inline-attendance-report">إغلاق</button>
 					</div>
 					<div class="saudi-card__body">
-						<form id="inline-att-report-form" class="saudi-toolbar" style="flex-wrap:wrap;align-items:flex-end;" onsubmit="return false;">
-							<div class="saudi-field">
-								<label>الموظف</label>
-								<input type="search" id="inline-att-employee-search" class="saudi-input" style="min-width:220px;margin-bottom:6px;" placeholder="ابحث بالاسم أو الرقم" oninput="filterInlineAttendanceEmployees()" autocomplete="off">
-								<select id="inline-att-employee" class="saudi-select" style="min-width:220px;"></select>
-								<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:normal;font-size:13px;">
-									<input type="checkbox" id="inline-att-include-inactive" onchange="loadInlineAttendanceEmployees()">
+						<form id="inline-att-report-form" onsubmit="return false;" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 14px;align-items:end;margin-bottom:16px;">
+							<div class="saudi-field" style="margin-bottom:0;min-width:0;">
+								<label for="inline-att-employee-search">بحث عن موظف</label>
+								<input type="search" id="inline-att-employee-search" class="saudi-input" style="box-sizing:border-box;width:100%;min-width:0;height:44px;" placeholder="الاسم أو الرقم" oninput="filterInlineAttendanceEmployees()" autocomplete="off">
+							</div>
+							<div class="saudi-field" style="margin-bottom:0;min-width:0;">
+								<label for="inline-att-employee">الموظف</label>
+								<select id="inline-att-employee" class="saudi-select" style="box-sizing:border-box;width:100%;min-width:0;height:44px;"></select>
+							</div>
+							<div class="saudi-field" style="margin-bottom:0;min-width:0;">
+								<label for="inline-att-from">من تاريخ</label>
+								<input type="date" id="inline-att-from" class="saudi-input" style="box-sizing:border-box;width:100%;min-width:0;height:44px;">
+							</div>
+							<div class="saudi-field" style="margin-bottom:0;min-width:0;">
+								<label for="inline-att-to">إلى تاريخ</label>
+								<input type="date" id="inline-att-to" class="saudi-input" style="box-sizing:border-box;width:100%;min-width:0;height:44px;">
+							</div>
+							<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+								<label for="inline-att-include-inactive" style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#374151;cursor:pointer;margin:0;">
+									<input type="checkbox" id="inline-att-include-inactive" onchange="loadInlineAttendanceEmployees()" style="width:16px;height:16px;margin:0;accent-color:#0b5d4b;cursor:pointer;">
 									إظهار الموظفين غير الفعالين
 								</label>
-							</div>
-							<div class="saudi-field">
-								<label>من تاريخ</label>
-								<input type="date" id="inline-att-from" class="saudi-input">
-							</div>
-							<div class="saudi-field">
-								<label>إلى تاريخ</label>
-								<input type="date" id="inline-att-to" class="saudi-input">
-							</div>
-							<div style="display:flex;gap:8px;align-self:flex-end;margin-bottom:16px;">
-								<button type="button" class="saudi-btn saudi-btn--primary" data-action="run-inline-attendance-report">عرض التقرير</button>
-								<button type="button" class="saudi-btn" data-action="export-inline-attendance-report">طباعة / PDF</button>
-								<button type="button" class="saudi-btn" data-action="export-inline-attendance-excel">تصدير Excel</button>
+								<div style="display:flex;flex-wrap:wrap;gap:8px;">
+									<button type="button" class="saudi-btn saudi-btn--primary" data-action="run-inline-attendance-report">عرض التقرير</button>
+									<button type="button" class="saudi-btn" data-action="export-inline-attendance-report">طباعة / PDF</button>
+									<button type="button" class="saudi-btn" data-action="export-inline-attendance-excel">تصدير Excel</button>
+								</div>
 							</div>
 						</form>
 						<div id="inline-att-summary" class="saudi-stats" style="flex-wrap:wrap;"></div>
