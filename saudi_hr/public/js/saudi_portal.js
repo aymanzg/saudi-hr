@@ -1402,28 +1402,50 @@ function showInlineAttendanceReport() {
 	var toEl = document.getElementById("inline-att-to");
 	if (fromEl && !fromEl.value) {
 		var d = new Date();
-		var first = new Date(d.getFullYear(), d.getMonth(), 1);
-		var last = new Date(d.getFullYear(), d.getMonth()+1, 0);
-		fromEl.value = first.toISOString().slice(0,10);
-		toEl.value = last.toISOString().slice(0,10);
+		// local dates: toISOString() is UTC, which in Riyadh is the day before
+		fromEl.value = inlineAttLocalDate(new Date(d.getFullYear(), d.getMonth(), 1));
+		toEl.value = inlineAttLocalDate(new Date(d.getFullYear(), d.getMonth() + 1, 0));
 	}
 	var empSel = document.getElementById("inline-att-employee");
-	if (empSel && empSel.options.length === 0) {
-		frappe.call({
-			method: "frappe.client.get_list",
-			args: { doctype: "Employee", fields: ["name", "employee_name"], filters: {"status": "Active"}, limit_page_length: 1000, order_by: "employee_name asc" },
-			callback: function(r) {
-				var rows = r.message || [];
-				rows.forEach(function(e) {
-					var opt = document.createElement("option");
-					opt.value = e.name;
-					opt.textContent = e.employee_name ? (e.employee_name + " - " + e.name) : e.name;
-					empSel.appendChild(opt);
-				});
-			}
-		});
-	}
+	if (empSel && empSel.options.length === 0) loadInlineAttendanceEmployees();
 	try { document.getElementById("panel-report").scrollIntoView({behavior:"smooth", block:"start"}); } catch(e){}
+}
+
+function inlineAttLocalDate(date) {
+	return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+}
+
+/* Active employees by default; the checkbox adds everyone else (left,
+   suspended, inactive), marked so they are not mistaken for current staff. */
+function loadInlineAttendanceEmployees() {
+	var empSel = document.getElementById("inline-att-employee");
+	if (!empSel) return;
+	var toggle = document.getElementById("inline-att-include-inactive");
+	var includeInactive = !!(toggle && toggle.checked);
+	var selected = empSel.value;
+	frappe.call({
+		method: "frappe.client.get_list",
+		args: {
+			doctype: "Employee",
+			fields: ["name", "employee_name", "status"],
+			filters: includeInactive ? {} : {"status": "Active"},
+			limit_page_length: 0,
+			order_by: "employee_name asc"
+		},
+		callback: function(r) {
+			var rows = r.message || [];
+			empSel.innerHTML = "";
+			rows.forEach(function(e) {
+				var opt = document.createElement("option");
+				opt.value = e.name;
+				var label = e.employee_name ? (e.employee_name + " - " + e.name) : e.name;
+				if (e.status && e.status !== "Active") label += " (غير فعال)";
+				opt.textContent = label;
+				empSel.appendChild(opt);
+			});
+			if (selected && rows.some(function(e) { return e.name === selected; })) empSel.value = selected;
+		}
+	});
 }
 
 function hideInlineAttendanceReport() {
