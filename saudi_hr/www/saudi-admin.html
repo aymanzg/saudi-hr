@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/saudi_hr/css/saudi_portal.css?v=20261017">
+<link rel="stylesheet" href="/assets/saudi_hr/css/saudi_portal.css?v=20261221a">
 {% endblock %}
 
 {% block page_content %}
@@ -156,6 +156,36 @@
 					<button class="saudi-btn" type="button" id="approvals-scope-all"
 						data-scope="all" data-i18n-key="admin_approvals_all">كل الطلبات</button>
 				</div>
+
+				<form class="saudi-filter-grid" id="approvals-filters" onsubmit="return false;">
+					<div class="saudi-field">
+						<label for="approvals-type" data-i18n-key="admin_filter_type">نوع الطلب</label>
+						<select id="approvals-type" class="saudi-select"><option value="" data-i18n-key="admin_filter_all_types">كل الأنواع</option></select>
+					</div>
+					<div class="saudi-field">
+						<label for="approvals-state" data-i18n-key="admin_filter_state">الحالة</label>
+						<select id="approvals-state" class="saudi-select">
+							<option value="" data-i18n-key="admin_filter_all_states">كل الحالات</option>
+							<option value="pending" data-i18n-key="admin_state_pending">بانتظار الموافقة</option>
+							<option value="approved" data-i18n-key="admin_state_approved">معتمدة</option>
+							<option value="rejected" data-i18n-key="admin_state_rejected">مرفوضة</option>
+							<option value="cancelled" data-i18n-key="admin_state_cancelled">ملغاة</option>
+							<option value="draft" data-i18n-key="admin_state_draft">مسودة</option>
+						</select>
+					</div>
+					<div class="saudi-field">
+						<label for="approvals-from" data-i18n-key="admin_filter_from">طلبات من تاريخ</label>
+						<input type="date" id="approvals-from" class="saudi-input">
+					</div>
+					<div class="saudi-field">
+						<label for="approvals-to" data-i18n-key="admin_filter_to">إلى تاريخ</label>
+						<input type="date" id="approvals-to" class="saudi-input">
+					</div>
+					<div class="saudi-filter-grid__footer">
+						<span class="saudi-filter-grid__count" id="approvals-count" aria-live="polite"></span>
+						<button type="button" class="saudi-btn" id="approvals-clear" data-i18n-key="admin_filter_clear">مسح الفلاتر</button>
+					</div>
+				</form>
 
 				<div class="saudi-split">
 					<div>
@@ -929,7 +959,7 @@
 {% endblock %}
 
 {% block script %}
-<script src="/assets/saudi_hr/js/saudi_portal.js?v=20261207b"></script>
+<script src="/assets/saudi_hr/js/saudi_portal.js?v=20261221b"></script>
 <script>
 /* ═══ Page state ═══════════════════════════════════════════════════════════ */
 /* Rendered into a JavaScript literal, so the booleans are written as JS */
@@ -1042,10 +1072,12 @@ document.addEventListener("DOMContentLoaded", function () {
 			// debounce so a search does not fire a request per keystroke
 			ADMIN_STATE.searchTimer = setTimeout(function () {
 				if (id === "employees-search") loadEmployees();
-				else renderApprovalList();
+				else loadLeave();
 			}, 280);
 		});
 	});
+
+	bindApprovalFilters();
 
 	["approvals-scope", "approvals-scope-all"].forEach(function (id) {
 		var el = document.getElementById(id);
@@ -1253,23 +1285,131 @@ function emptyRow(span, text) {
 }
 
 /* ═══ Approvals ═════════════════════════════════════════════════════════════ */
+var APPROVALS_PAGE = 200;
+
+/* The filters are sent to the server, which applies them in its query, so an
+   old request is found however far back it lies; the browser only narrows the
+   already filtered rows to the "waiting on me" scope. */
+function approvalFilters() {
+	function val(id) {
+		var el = document.getElementById(id);
+		return el ? (el.value || "").trim() : "";
+	}
+	var type = val("approvals-type").split("::");
+	var args = { limit: ADMIN_STATE.leave_limit || APPROVALS_PAGE };
+	if (type[0]) args.doctype = type[0];
+	if (type[1]) args.kind = type[1];
+	[["state", "approvals-state"], ["from_date", "approvals-from"], ["to_date", "approvals-to"], ["search", "approvals-search"]]
+		.forEach(function (pair) { if (val(pair[1])) args[pair[0]] = val(pair[1]); });
+	return args;
+}
+
+function approvalFiltersActive() {
+	return ["approvals-type", "approvals-state", "approvals-from", "approvals-to", "approvals-search"].some(function (id) {
+		var el = document.getElementById(id);
+		return el && el.value;
+	});
+}
+
 function loadLeave() {
-	return dedupe("leave", function () {
-		return callAdmin("list_leave_requests", { limit: 200 }).then(function (r) {
+	var args = approvalFilters();
+	// a filter change while a load is in flight must not be dropped by the dedupe
+	var seq = ADMIN_STATE.leave_seq = (ADMIN_STATE.leave_seq || 0) + 1;
+	return dedupe("leave:" + JSON.stringify(args), function () {
+		return callAdmin("list_leave_requests", args).then(function (r) {
+			// an older filter's answer arriving last must not overwrite the newer one
+			if (seq !== ADMIN_STATE.leave_seq) return;
+			ADMIN_STATE.leave_types = r.types || [];
 			ADMIN_STATE.leave = r.rows || [];
+			ADMIN_STATE.leave_total = r.total || 0;
+			ADMIN_STATE.leave_limit = r.limit || args.limit;
+			renderApprovalTypes(r.types || []);
 			renderApprovalList();
 		}).catch(function (err) { onApiError(err, t("admin_action_failed")); });
 	});
 }
 
-function visibleRequests() {
-	var query = (document.getElementById("approvals-search").value || "").trim().toLowerCase();
-	return ADMIN_STATE.leave.filter(function (row) {
-		if (ADMIN_STATE.scope === "actionable" && !row.actionable) return false;
-		if (!query) return true;
-		return [row.name, row.employee, row.label, row.kind]
-			.some(function (v) { return v && String(v).toLowerCase().indexOf(query) !== -1; });
+function renderApprovalTypes(types) {
+	var select = document.getElementById("approvals-type");
+	if (!select || !types.length) return;
+	var key = CURRENT_LANG + JSON.stringify(types);
+	if (select.getAttribute("data-built") === key) return;
+	var current = select.value;
+	var html = "<option value=''>" + esc(t("admin_filter_all_types")) + "</option>";
+	types.forEach(function (type) {
+		var label = localizeLabel(type.label);
+		if (!type.kinds || !type.kinds.length) {
+			html += "<option value='" + esc(type.doctype) + "'>" + esc(label) + "</option>";
+			return;
+		}
+		html += "<optgroup label='" + esc(label) + "'>"
+			+ "<option value='" + esc(type.doctype) + "'>" + esc(t("admin_filter_all_of").replace("{type}", label)) + "</option>"
+			+ type.kinds.map(function (k) {
+				return "<option value='" + esc(type.doctype + "::" + k.value) + "'>" + esc(localizeLabel(k.label)) + "</option>";
+			}).join("")
+			+ "</optgroup>";
 	});
+	select.innerHTML = html;
+	select.value = current;
+	select.setAttribute("data-built", key);
+}
+
+function bindApprovalFilters() {
+	["approvals-type", "approvals-state", "approvals-from", "approvals-to"].forEach(function (id) {
+		var el = document.getElementById(id);
+		if (!el) return;
+		el.addEventListener("change", function () {
+			// looking back through history means every request, not only those waiting on me
+			if (ADMIN_STATE.scope === "actionable" && approvalFiltersActive()) {
+				ADMIN_STATE.scope = "all";
+				toggleScopeButtons();
+			}
+			ADMIN_STATE.leave_limit = APPROVALS_PAGE;
+			ADMIN_STATE.selected = null;
+			renderApprovalDetail(null);
+			loadLeave();
+		});
+	});
+	var clear = document.getElementById("approvals-clear");
+	if (clear) clear.addEventListener("click", function () {
+		document.getElementById("approvals-filters").reset();
+		document.getElementById("approvals-search").value = "";
+		ADMIN_STATE.leave_limit = APPROVALS_PAGE;
+		loadLeave();
+	});
+}
+
+function visibleRequests() {
+	return ADMIN_STATE.leave.filter(function (row) {
+		return ADMIN_STATE.scope !== "actionable" || row.actionable;
+	});
+}
+
+function requestMonth(row) {
+	var created = String(row.created_at || "").slice(0, 7);
+	if (!created) return "—";
+	var date = new Date(created + "-01T00:00:00");
+	try {
+		return date.toLocaleDateString(t("admin_month_locale"), { month: "long", year: "numeric" });
+	} catch (e) {
+		return created;
+	}
+}
+
+function requestPeriod(row) {
+	if (!row.from_date) return "";
+	return row.to_date && row.to_date !== row.from_date ? row.from_date + " → " + row.to_date : row.from_date;
+}
+
+function renderApprovalCount(shown) {
+	var el = document.getElementById("approvals-count");
+	if (!el) return;
+	el.textContent = t("admin_filter_count").replace("{shown}", shown).replace("{total}", ADMIN_STATE.leave_total || shown);
+}
+
+function loadMoreRequests() {
+	ADMIN_STATE.leave_limit = (ADMIN_STATE.leave_limit || APPROVALS_PAGE) + APPROVALS_PAGE;
+	loadLeave();
 }
 
 function renderApprovalList() {
@@ -1278,6 +1418,7 @@ function renderApprovalList() {
 	var rows = visibleRequests();
 
 	if (!rows.length) {
+		renderApprovalCount(0);
 		box.innerHTML = "<div class='saudi-empty'>"
 			+ "<span class='saudi-empty__icon' aria-hidden='true'>📭</span>"
 			+ "<div>" + esc(ADMIN_STATE.scope === "actionable" ? t("admin_no_actionable") : t("admin_no_requests"))
@@ -1285,30 +1426,45 @@ function renderApprovalList() {
 		return;
 	}
 
+	// newest first, under a heading per month the request was made in
+	var lastMonth = null;
 	box.innerHTML = rows.map(function (row) {
+		var month = requestMonth(row);
+		var heading = "";
+		if (month !== lastMonth) {
+			heading = "<div class='saudi-list-group' role='presentation'>" + esc(month) + "</div>";
+			lastMonth = month;
+		}
 		var active = ADMIN_STATE.selected === row.doctype + "|" + row.name ? " saudi-list-item--active" : "";
 		var key = esc(row.doctype + "|" + row.name);
-		var desk = row.desk_url ? "<a class='saudi-btn saudi-btn--ghost' href='" + esc(row.desk_url) + "' target='_blank' rel='noopener'>" + esc(t("admin_view_in_desk")) + "</a>" : "";
-		return "<button type='button' role='listitem' class='saudi-list-item" + active + "' data-key='" + key + "'>"
+		var kind = row.kind_label ? localizeLabel(row.kind_label) : requestKind(row.kind);
+		var period = requestPeriod(row);
+		return heading + "<button type='button' role='listitem' class='saudi-list-item" + active + "' data-key='" + key + "'>"
 			+ "<div class='saudi-list-item__row'>"
-			+ "<span class='saudi-list-item__title'>" + esc(row.employee || "—") + "</span>"
+			+ "<span class='saudi-list-item__title'>" + esc(row.employee_name || row.employee || "—")
+			+ (row.employee_name && row.employee ? " <span class='saudi-list-item__sub'>#" + esc(row.employee) + "</span>" : "")
+			+ "</span>"
 			+ stateChip(row.state)
 			+ "</div>"
-			+ "<div class='saudi-list-item__meta'>" + esc(localizeLabel(row.label)) + (row.kind ? " · " + esc(requestKind(row.kind)) : "") + "</div>"
+			+ "<div class='saudi-list-item__meta'><strong>" + esc(localizeLabel(row.label)) + "</strong>" + (kind ? " · " + esc(kind) : "") + "</div>"
 			+ "<div class='saudi-list-item__tags'>"
 			+ "<span class='saudi-chip saudi-chip--muted'>" + esc(row.name) + "</span>"
+			+ (period ? "<span class='saudi-chip saudi-chip--muted'>📅 " + esc(period) + "</span>" : "")
 			// a service request has no day count; only show the chip where one exists
 			+ (row.days === null || row.days === undefined ? "" : "<span class='saudi-chip saudi-chip--muted'>" + fmtDays(row.days, row.unit) + "</span>")
+			+ "<span class='saudi-chip saudi-chip--muted'>" + esc(t("admin_filter_created")) + " " + esc(String(row.created_at || "").slice(0, 10)) + "</span>"
 			+ "</div>"
-			+ "<div style='margin-top:8px;display:flex;justify-content:flex-end;'>" + desk + "</div>"
 			+ "</button>";
-	}).join("");
+	}).join("")
+		+ (ADMIN_STATE.leave.length >= (ADMIN_STATE.leave_limit || APPROVALS_PAGE) && ADMIN_STATE.leave_total > ADMIN_STATE.leave.length
+			? "<button type='button' class='saudi-btn saudi-list-more' id='approvals-more'>" + esc(t("admin_filter_more")) + "</button>"
+			: "");
+	renderApprovalCount(rows.length);
+	var more = document.getElementById("approvals-more");
+	if (more) more.addEventListener("click", loadMoreRequests);
 
 	box.querySelectorAll(".saudi-list-item").forEach(function (el) {
-		el.addEventListener("click", function (e) {
-			// the Desk link inside a card navigates on its own; opening it must
-			// not also select the row behind it
-			if (e.target && e.target.closest("a")) return;
+		el.addEventListener("click", function () {
 			selectRequest(el.getAttribute("data-key"));
 		});
 	});
@@ -1411,12 +1567,21 @@ function renderApprovalDetail(payload) {
 		+ "<div class='saudi-detail-card__actions'>"
 		+ "<a class='saudi-btn' href='" + esc(payload.desk_url || "#") + "' target='_blank' rel='noopener'>"
 		+ esc(t("admin_view_in_desk")) + "</a>"
+		+ "<a class='saudi-btn' href='" + esc(requestPrintUrl(payload)) + "' target='_blank' rel='noopener'>"
+		+ "🖨 " + esc(t("admin_print_request")) + "</a>"
 		+ (actions || "<span style='font-size:12px;color:var(--text-muted);'>" + esc(t("admin_restricted_row")) + "</span>")
 		+ "</div></div>";
 
 	box.querySelectorAll("[data-action]").forEach(function (btn) {
 		btn.addEventListener("click", function () { applyAction(payload, btn); });
 	});
+}
+
+/* One PDF on the employee's company letterhead: the request, its approval trail,
+   then every attached file (a medical certificate, say) on letterhead pages. */
+function requestPrintUrl(payload) {
+	return "/api/method/saudi_hr.saudi_hr.request_print.print_request?doctype="
+		+ encodeURIComponent(payload.doctype) + "&name=" + encodeURIComponent(payload.name);
 }
 
 function actionClass(action) {
@@ -2845,6 +3010,7 @@ function saveEmployee() {
 
 SAUDI_LANG_RENDERERS.push(function () {
 	toggleScopeButtons();
+	renderApprovalTypes(ADMIN_STATE.leave_types || []);
 	// a restricted role renders only its panels, so every lookup is guarded:
 	// an absent section must not stop the rest of the page from re-rendering
 	var empPanel = document.getElementById("panel-employees");

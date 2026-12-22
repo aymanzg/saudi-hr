@@ -6,6 +6,12 @@ from frappe.utils import date_diff, getdate
 
 class AbsenceCase(Document):
 
+	def after_insert(self):
+		# Ask the employee for a justification on the self-service home page.
+		from saudi_hr.saudi_hr.absence_justification import open_justification
+
+		open_justification(self)
+
 	def validate(self):
 		self._validate_dates()
 		self._calculate_absence_days()
@@ -27,6 +33,11 @@ class AbsenceCase(Document):
 			self.absence_days = 1 if self.absence_start_date else 0
 
 	def _sync_status(self):
+		# A decided case keeps its status: payroll deducts a closed case and
+		# skips an excused one, so neither may drift back because a response
+		# or a disciplinary link happens to be filled in.
+		if self.status in ("Closed / مغلق", "Excused / عذر مقبول"):
+			return
 		if self.disciplinary_procedure:
 			self.status = "Escalated / تم التصعيد"
 		elif self.employee_response:

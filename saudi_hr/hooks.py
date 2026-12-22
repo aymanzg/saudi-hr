@@ -60,6 +60,7 @@ scheduler_events = {
 		"saudi_hr.saudi_hr.tasks.send_expat_authorization_due_alerts",
 		"saudi_hr.saudi_hr.tasks.send_training_disclosure_due_alerts",
 		"saudi_hr.saudi_hr.tasks.sync_missing_daily_attendance",
+		"saudi_hr.saudi_hr.absence_justification.close_expired_justifications",
 	],
 	"monthly": [
 		"saudi_hr.saudi_hr.tasks.send_gosi_due_alerts",

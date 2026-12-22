@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/saudi_hr/css/saudi_portal.css?v=20261101e">
+<link rel="stylesheet" href="/assets/saudi_hr/css/saudi_portal.css?v=20261117a">
 {% endblock %}
 
 {% block page_content %}
@@ -71,6 +71,8 @@
 				<svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
 			</div>
 		</section>
+
+		<section class="saudi-absence-alerts" id="absence-alerts" hidden></section>
 
 		<button class="saudi-new-request-btn" onclick="openNewRequestModal()">➕ <span data-i18n-key="new_request">تقديم طلب جديد</span></button>
 
@@ -314,7 +316,7 @@
 				<label data-i18n-key="current_checkout">وقت الخروج المسجل</label>
 				<div class="saudi-card-lite"><strong id="punch-current-out-time">—</strong></div>
 				<label data-i18n-key="corrected_out_time_label">وقت الخروج الصحيح</label>
-				<input type="time" id="punch-corrected-out-time">
+				<input type="time" id="punch-corrected-out-time" oninput="checkPunchOrder()">
 			</div>
 			<div class="saudi-hint" id="punch-correction-warning" style="display:none;"></div>
 			<div class="saudi-field">
@@ -585,7 +587,7 @@
 	<div class="saudi-toast" id="saudi-toast"></div>
 </div>
 
-<script src="/assets/saudi_hr/js/saudi_portal.js?v=20261207b"></script>
+<script src="/assets/saudi_hr/js/saudi_portal.js?v=20261221b"></script>
 <script src="/assets/saudi_hr/js/punch_geolocation.js?v=20261117"></script>
 <script>
 /* Page-specific behaviour, handed to the shared portal runtime. */
@@ -611,6 +613,7 @@ SAUDI_LANG_RENDERERS.push(function() {
 		renderQuickActions(window.myPortalData);
 		renderRecentRequests(window.myPortalData);
 	}
+	renderAbsenceAlerts();
 	populateLeaveSubtypes();
 });
 
@@ -657,6 +660,133 @@ function renderQuickActions(portalData) {
 			'</div><span class="saudi-action-card__title">' + label + '</span></div>';
 	});
 	container.innerHTML = html;
+}
+
+/* Absence alerts on the home page: justify within 3 working days, or acknowledge the violation */
+var absenceAlertsData = null;
+var ABSENCE_JUSTIFY_METHOD = "saudi_hr.saudi_hr.absence_justification.";
+
+function loadAbsenceAlerts() {
+	if (!window.frappe) return;
+	frappe.call({
+		method: ABSENCE_JUSTIFY_METHOD + "get_my_absence_alerts",
+		callback: function(r) {
+			absenceAlertsData = r.message || null;
+			renderAbsenceAlerts();
+		}
+	});
+}
+
+function absenceDatesText(a) {
+	var start = a.absence_start_date || "";
+	var end = a.absence_end_date || "";
+	return (!end || end === start) ? start : (start + " ← " + end);
+}
+
+function absenceMetaHtml(a) {
+	return '<div class="saudi-absence-card__meta">' +
+		t("absence_dates") + ': <b>' + escPolicy(absenceDatesText(a)) + '</b>' +
+		(a.absence_type ? ' · ' + t("absence_type_label") + ': ' + escPolicy(policyLabel(a.absence_type)) : '') +
+		'</div>';
+}
+
+function renderAbsenceAlerts() {
+	var box = document.getElementById("absence-alerts");
+	if (!box) return;
+	var d = absenceAlertsData || {};
+	var waiting = d.awaiting_justification || [];
+	var review = d.under_review || [];
+	var ack = d.awaiting_acknowledgement || [];
+	var phrase = d.ack_phrase || POLICY_ACK_PHRASE;
+	var html = "";
+
+	waiting.forEach(function(a) {
+		var id = escPolicy(a.name);
+		html += '<div class="saudi-absence-card">' +
+			'<div class="saudi-absence-card__title">⚠️ ' + t("absence_alert_title") + '</div>' +
+			absenceMetaHtml(a) +
+			'<div class="saudi-absence-card__meta">' + t("absence_alert_body") + '</div>' +
+			'<div class="saudi-absence-card__deadline">' + t("absence_deadline") + ': ' + escPolicy(a.deadline) +
+				(a.working_days_left != null ? ' (' + a.working_days_left + ' ' + t("absence_days_left") + ')' : '') + '</div>' +
+			'<textarea id="absence-just-' + id + '" maxlength="2000" placeholder="' + escPolicy(t("absence_justification_ph")) + '"></textarea>' +
+			'<label class="saudi-absence-card__meta">' + t("absence_attach") + '<br><input type="file" id="absence-file-' + id + '" accept="image/*,application/pdf"></label>' +
+			'<div class="saudi-absence-card__actions"><button class="saudi-btn saudi-btn--primary" onclick="submitAbsenceJustification(\'' + id + '\', this)">' + t("absence_submit") + '</button></div>' +
+			'</div>';
+	});
+
+	review.forEach(function(a) {
+		html += '<div class="saudi-absence-card saudi-absence-card--review">' +
+			'<div class="saudi-absence-card__title">🕐 ' + t("absence_review_title") + '</div>' +
+			absenceMetaHtml(a) +
+			'<div class="saudi-absence-card__meta">' + t("absence_review_body") + '</div>' +
+			'</div>';
+	});
+
+	ack.forEach(function(a) {
+		var id = escPolicy(a.name);
+		var reason = a.hr_decision && a.hr_decision.indexOf("Rejected") === 0 ? "absence_violation_rejected" : "absence_violation_no_response";
+		html += '<div class="saudi-absence-card saudi-absence-card--violation">' +
+			'<div class="saudi-absence-card__title">⛔ ' + t("absence_violation_title") + '</div>' +
+			absenceMetaHtml(a) +
+			'<div class="saudi-absence-card__deadline">' + t(reason) + '</div>' +
+			(a.hr_decision_note ? '<div class="saudi-absence-card__note">' + t("absence_decision_note") + ': ' + escPolicy(a.hr_decision_note.replace(/<br\s*\/?>/gi, " ")) + '</div>' : '') +
+			'<div class="saudi-absence-card__meta">' + t("absence_ack_hint") + '</div>' +
+			'<div class="saudi-absence-card__phrase">' + escPolicy(phrase) + '</div>' +
+			'<input type="text" id="absence-ack-' + id + '" dir="rtl" autocomplete="off" placeholder="' + escPolicy(phrase) + '">' +
+			'<div class="saudi-absence-card__actions"><button class="saudi-btn saudi-btn--danger" onclick="acknowledgeAbsenceViolation(\'' + id + '\', this)">' + t("absence_ack_btn") + '</button></div>' +
+			'</div>';
+	});
+
+	box.innerHTML = html;
+	box.hidden = !html;
+}
+
+function readAbsenceAttachment(input, done) {
+	var file = input && input.files && input.files[0];
+	if (!file) { done([]); return; }
+	var reader = new FileReader();
+	reader.onload = function(e) {
+		var data = String(e.target.result || "");
+		done([{ filename: file.name, content: data.split(",")[1] || data }]);
+	};
+	reader.onerror = function() { done([]); };
+	reader.readAsDataURL(file);
+}
+
+function submitAbsenceJustification(name, btn) {
+	var ta = document.getElementById("absence-just-" + name);
+	var text = ta ? ta.value.trim() : "";
+	if (!text) { showToast(t("absence_justification_required"), "error"); return; }
+	btn.disabled = true;
+	readAbsenceAttachment(document.getElementById("absence-file-" + name), function(attachments) {
+		frappe.call({
+			method: ABSENCE_JUSTIFY_METHOD + "submit_absence_justification",
+			args: { absence_case: name, justification: text, attachments_json: JSON.stringify(attachments) },
+			callback: function(r) {
+				if (r && !r.exc) showToast(t("absence_submitted_ok"), "success");
+				loadAbsenceAlerts();
+			},
+			always: function(r) {
+				finishSubmit(btn, r, "absence_submit");
+			}
+		});
+	});
+}
+
+function acknowledgeAbsenceViolation(name, btn) {
+	var inp = document.getElementById("absence-ack-" + name);
+	btn.disabled = true;
+	frappe.call({
+		method: ABSENCE_JUSTIFY_METHOD + "acknowledge_absence_violation",
+		args: { absence_case: name, consent: inp ? inp.value.trim() : "" },
+		callback: function(r) {
+			if (r && !r.exc) showToast(t("absence_ack_done"), "success");
+			loadAbsenceAlerts();
+		},
+		always: function(r) {
+			finishSubmit(btn, r, "absence_ack_btn");
+		}
+	});
 }
 
 /* Leave Request */
@@ -811,6 +941,7 @@ function refreshPunchContext() {
 		args: { attendance_date: date },
 		callback: function(r) {
 			var c = r.message || {};
+			punchContext = c;
 			if (inEl) { inEl.textContent = c.current_in_time ? String(c.current_in_time).slice(0, 5) : "—"; }
 			if (outEl) { outEl.textContent = c.current_out_time ? String(c.current_out_time).slice(0, 5) : "—"; }
 			if (c.future_date) {
@@ -821,8 +952,31 @@ function refreshPunchContext() {
 				// is a hint, not a block
 				setLeaveHint("punch-correction-warning", t("no_checkin_found"));
 			}
+			checkPunchOrder();
 		}
 	});
+}
+
+/* When an employee forgets to check in, the punch they make on leaving is
+   recorded as the check-in. A check-out correction alone would then sit before
+   it, and the request would fail only at its final approval, so the form asks
+   for the real check-in time in the same request instead. */
+var punchContext = {};
+var punchNeedsCheckin = false;
+
+function checkPunchOrder() {
+	var inField = document.getElementById("punch-in-field");
+	var outValue = (document.getElementById("punch-corrected-out-time") || {}).value || "";
+	var recordedIn = punchContext.current_in_time ? String(punchContext.current_in_time).slice(0, 5) : "";
+	var wasNeeded = punchNeedsCheckin;
+	punchNeedsCheckin = punchTarget === "OUT" && !!outValue && !!recordedIn && outValue <= recordedIn;
+	if (punchTarget !== "OUT") return;
+	if (inField) inField.style.display = punchNeedsCheckin ? "block" : "none";
+	if (punchNeedsCheckin) {
+		setLeaveHint("punch-correction-warning", t("punch_checkin_needed").replace("{time}", recordedIn), "blocked");
+	} else if (wasNeeded) {
+		setLeaveHint("punch-correction-warning", "");
+	}
 }
 
 function onLeaveDatesChanged() {
@@ -843,6 +997,7 @@ function selectPunchTarget(target) {
 	var outField = document.getElementById("punch-out-field");
 	if (inField) inField.style.display = punchTarget === "IN" ? "block" : "none";
 	if (outField) outField.style.display = punchTarget === "OUT" ? "block" : "none";
+	checkPunchOrder();
 }
 
 /* The portal page runs `frappe.call` from the older web bundle, whose default
@@ -882,6 +1037,14 @@ function submitPunchCorrection() {
 		correctedTime = document.getElementById("punch-corrected-time").value || "";
 	} else {
 		correctedOutTime = document.getElementById("punch-corrected-out-time").value || "";
+		checkPunchOrder();
+		if (punchNeedsCheckin) {
+			correctedTime = document.getElementById("punch-corrected-time").value || "";
+			if (!correctedTime || correctedTime >= correctedOutTime) {
+				showToast(t("punch_checkin_before_out"), "error");
+				return;
+			}
+		}
 	}
 	if (!correctedTime && !correctedOutTime) { showToast(t("corrected_time_required"), "error"); return; }
 	if (leaveBlocked) { showToast(t("future_date_not_allowed"), "error"); return; }
@@ -907,6 +1070,7 @@ function submitPunchCorrection() {
 			document.getElementById("punch-corrected-time").value = "";
 			document.getElementById("punch-corrected-out-time").value = "";
 			leaveBlocked = false;
+			punchContext = {};
 			setLeaveHint("punch-correction-warning", "");
 			selectPunchTarget("IN");
 			refreshPunchContext();
@@ -1536,6 +1700,7 @@ document.addEventListener("DOMContentLoaded", function() {
 	initLeaveForm();
 
 	if (window.frappe) {
+		loadAbsenceAlerts();
 		loadAttendanceLog();
 		setInterval(updateHomeElapsed, 30000);
 	}

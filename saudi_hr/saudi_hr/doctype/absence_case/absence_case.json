@@ -21,11 +21,21 @@
   "absence_days",
   "notice_sent",
   "show_cause_deadline",
+  "self_service_notice",
   "details_section",
   "description",
   "employee_response",
   "escalation_action",
-  "disciplinary_procedure"
+  "disciplinary_procedure",
+  "justification_section",
+  "response_date",
+  "hr_decision",
+  "hr_decision_note",
+  "column_break_3",
+  "hr_decision_by",
+  "hr_decision_on",
+  "violation_acknowledged",
+  "violation_acknowledged_on"
  ],
  "fields": [
   {
@@ -76,7 +86,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status / الحالة",
-   "options": "Open / مفتوح\nNotice Sent / تم إشعار الموظف\nEmployee Responded / تم الرد\nEscalated / تم التصعيد\nClosed / مغلق"
+   "options": "Open / مفتوح\nNotice Sent / تم إشعار الموظف\nEmployee Responded / تم الرد\nExcused / عذر مقبول\nEscalated / تم التصعيد\nClosed / مغلق"
   },
   {
    "description": "Record the absence period, its type, and any notice deadline sent to the employee.",
@@ -127,6 +137,14 @@
    "label": "Show Cause Deadline / مهلة طلب الإفادة"
   },
   {
+   "fieldname": "self_service_notice",
+   "fieldtype": "Check",
+   "label": "Employee Notified in Self Service / تم إشعار الموظف في الخدمة الذاتية",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Set when the case is created: the employee is asked for a justification within 3 working days."
+  },
+  {
    "description": "Capture the employee response and any escalation or disciplinary linkage.",
    "fieldname": "details_section",
    "fieldtype": "Section Break",
@@ -153,11 +171,72 @@
    "fieldtype": "Link",
    "label": "Disciplinary Procedure / الإجراء التأديبي",
    "options": "Disciplinary Procedure"
+  },
+  {
+   "fieldname": "justification_section",
+   "fieldtype": "Section Break",
+   "label": "Justification & Decision / المبرر والقرار"
+  },
+  {
+   "fieldname": "response_date",
+   "fieldtype": "Datetime",
+   "label": "Response Date / تاريخ الرد",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "hr_decision",
+   "fieldtype": "Select",
+   "label": "HR Decision / قرار الموارد البشرية",
+   "options": "\nAccepted / مقبول\nRejected / مرفوض\nNo Response / لم يقدم عذر",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "hr_decision_note",
+   "fieldtype": "Small Text",
+   "label": "Decision Note / ملاحظة القرار",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "hr_decision_by",
+   "fieldtype": "Link",
+   "label": "Decided By / صاحب القرار",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "hr_decision_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On / تاريخ القرار",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "violation_acknowledged",
+   "fieldtype": "Check",
+   "label": "Violation Acknowledged / أقر الموظف بالاطلاع",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "violation_acknowledged_on",
+   "fieldtype": "Datetime",
+   "label": "Acknowledged On / تاريخ الإقرار",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "icon": "fa fa-user-times",
  "links": [],
- "modified": "2026-03-19 00:00:00.000000",
+ "modified": "2026-11-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Saudi HR",
  "name": "Absence Case",

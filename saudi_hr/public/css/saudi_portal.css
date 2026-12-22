@@ -1252,3 +1252,41 @@ body.saudi-modal-open { overflow: hidden; }
 	background: var(--app-primary-light); font-weight: 800; color: var(--app-primary);
 }
 .saudi-payslip__line--net b { color: var(--app-primary); font-size: 15px; }
+
+/* ─── Absence alerts (home page) ───────────────────────────────────────────── */
+
+.saudi-absence-alerts { display: flex; flex-direction: column; gap: 12px; padding: 0 18px 16px; }
+.saudi-absence-alerts[hidden] { display: none; }
+.saudi-absence-card {
+	background: #ffffff; border: 1px solid #fde68a; border-inline-start: 5px solid #d97706;
+	border-radius: 16px; padding: 14px 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+	display: flex; flex-direction: column; gap: 8px;
+}
+.saudi-absence-card--violation { border-color: #fecaca; border-inline-start-color: #b91c1c; }
+.saudi-absence-card--review { border-color: #bfdbfe; border-inline-start-color: #2563eb; }
+.saudi-absence-card__title { font-size: 15px; font-weight: 800; color: var(--text-main); }
+.saudi-absence-card__meta { font-size: 13px; color: #4b5563; line-height: 1.6; }
+.saudi-absence-card__deadline { font-size: 13px; font-weight: 800; color: #b45309; }
+.saudi-absence-card--violation .saudi-absence-card__deadline { color: #b91c1c; }
+.saudi-absence-card__note {
+	font-size: 13px; color: #374151; background: #f9fafb; border-radius: 10px; padding: 8px 10px;
+}
+.saudi-absence-card textarea,
+.saudi-absence-card input[type="text"] {
+	width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--border-color);
+	border-radius: 10px; font-family: inherit; font-size: 14px;
+}
+.saudi-absence-card textarea { min-height: 80px; resize: vertical; }
+.saudi-absence-card input[type="file"] { font-size: 12px; max-width: 100%; }
+.saudi-absence-card__phrase { font-size: 13px; font-weight: 800; color: #111827; }
+.saudi-absence-card__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* Approvals: filter grid above the request list */
+.saudi-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; align-items: end; margin: 0 0 14px; }
+.saudi-filter-grid .saudi-field { margin-bottom: 0; min-width: 0; }
+.saudi-filter-grid .saudi-select, .saudi-filter-grid .saudi-input { box-sizing: border-box; width: 100%; min-width: 0; height: 42px; }
+.saudi-filter-grid__footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.saudi-filter-grid__count { font-size: 13px; color: var(--text-muted, #6b7280); }
+.saudi-list-group { position: sticky; top: 0; z-index: 1; padding: 8px 4px 6px; font-size: 13px; font-weight: 800; color: var(--text-muted, #6b7280); background: var(--bg, #f8fafc); border-bottom: 1px solid var(--border, #e5e7eb); }
+.saudi-list-item__sub { font-size: 12px; font-weight: 500; color: var(--text-muted, #6b7280); }
+.saudi-list-more { width: 100%; margin-top: 10px; }
