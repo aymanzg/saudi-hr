@@ -1359,17 +1359,27 @@ def _validate_id_number(doc):
 
 
 @frappe.whitelist(methods=["GET"])
-def list_leave_requests(state=None, doctype=None, limit=None):
+def list_leave_requests(
+	state=None, doctype=None, limit=None, kind=None, search=None, from_date=None, to_date=None
+):
 	"""Normalised inbox across the five Saudi leave doctypes.
 
 	Rows from every doctype are merged into one shape, sorted newest first, and
 	tagged with the actions the current user could take, so the portal renders
 	one table instead of five.
+
+	The filters run in the query, not on the capped result, so an old request
+	is still found by its type, its employee or the date it was made.
 	"""
 	assert_portal_access()
 	assert_panel_access("approvals")
 	limit = _clean_limit(limit)
 	wanted_state = cstr(state or "").strip().lower()
+	doctype = cstr(doctype or "").strip()
+	kind = cstr(kind or "").strip()
+	search = cstr(search or "").strip()
+	from_date = getdate(from_date) if from_date else None
+	to_date = getdate(to_date) if to_date else None
 
 	rows = []
 	for entry in LEAVE_REGISTRY:
@@ -1385,7 +1395,8 @@ def list_leave_requests(state=None, doctype=None, limit=None):
 
 		# owner feeds the self-approval check in _row_actions
 		fields = _existing_fields(
-			leave_doctype, ["name", "employee", "owner", "creation", "modified", "workflow_state", "status", "docstatus"]
+			leave_doctype,
+			["name", "employee", "employee_name", "owner", "creation", "modified", "workflow_state", "status", "docstatus"],
 		)
 		for field in (entry[2], entry[3], entry[4], entry[5]):
 			fields += _existing_fields(leave_doctype, [field])
@@ -1395,7 +1406,10 @@ def list_leave_requests(state=None, doctype=None, limit=None):
 		# get_list, not get_all: the app's permission_query_conditions already
 		# scope most roles, and bypassing it here would widen every approver's
 		# inbox to the whole site.
-		for record in _inbox_records(leave_doctype, list(dict.fromkeys(fields)), states, limit):
+		query = _inbox_query(leave_doctype, entry, wanted_state, kind, search, from_date, to_date)
+		if query is None:
+			continue
+		for record in _inbox_records(leave_doctype, list(dict.fromkeys(fields)), states, limit, *query):
 			record_state = _row_state(record)
 			if wanted_state and record_state != wanted_state:
 				continue
@@ -1414,7 +1428,9 @@ def list_leave_requests(state=None, doctype=None, limit=None):
 					"label": entry[1],
 					"name": record.get("name"),
 					"employee": record.get("employee"),
+					"employee_name": record.get("employee_name"),
 					"kind": record.get(entry[5]) if entry[5] else None,
+					"kind_label": _kind_label(leave_doctype, entry, record.get(entry[5])) if entry[5] else None,
 					"from_date": str(record.get(entry[2])) if entry[2] and record.get(entry[2]) else (record.get(entry[2]) or None),
 					"to_date": str(record.get(entry[3])) if entry[3] and record.get(entry[3]) else (record.get(entry[3]) or None),
 					# null rather than 0 when the doctype has no day field, so the UI
@@ -1439,17 +1455,88 @@ def list_leave_requests(state=None, doctype=None, limit=None):
 	actionable = [row for row in rows if row["actionable"]]
 	history = [row for row in rows if not row["actionable"]][: max(limit - len(actionable), 0)]
 	kept = sorted(actionable + history, key=lambda row: row.get("created_at") or "", reverse=True)
-	return {"rows": kept, "limit": limit, "total": len(rows)}
+	return {"rows": kept, "limit": limit, "total": len(rows), "types": _request_types()}
 
 
-def _inbox_records(doctype, fields, states, limit):
+def _inbox_query(doctype, entry, wanted_state, kind, search, from_date, to_date):
+	"""The list filters as query filters for one doctype, or None when the doctype
+	cannot hold a matching row at all (a sub-type of another doctype)."""
+	filters, or_filters = [], []
+	if kind:
+		if not entry[5] or _field_type(doctype, entry[5]) != "Select":
+			return None
+		filters.append([entry[5], "=", kind])
+	if from_date:
+		filters.append(["creation", ">=", f"{from_date} 00:00:00"])
+	if to_date:
+		filters.append(["creation", "<=", f"{to_date} 23:59:59"])
+	if wanted_state and get_workflow_name(doctype):
+		matching = _workflow_states_in_bucket(doctype, wanted_state)
+		if not matching:
+			return None
+		filters.append(["workflow_state", "in", matching])
+	if search:
+		like = f"%{search}%"
+		or_filters = [[field, "like", like] for field in _existing_fields(doctype, ["name", "employee", "employee_name"])]
+	return filters, or_filters
+
+
+def _field_type(doctype, fieldname):
+	field = frappe.get_meta(doctype).get_field(fieldname)
+	return field.fieldtype if field else None
+
+
+def _workflow_states_in_bucket(doctype, bucket):
+	workflow = get_workflow_name(doctype)
+	states = frappe.get_all("Workflow Document State", filters={"parent": workflow}, pluck="state")
+	return [state for state in set(states) if state_bucket(state) == bucket]
+
+
+def _kind_label(doctype, entry, value):
+	"""Service and mobile requests store a code (salary_certificate); the list shows its name."""
+	if not value:
+		return None
+	from saudi_hr.saudi_hr.api import HR_SERVICE_REQUEST_TYPES, MOBILE_LEAVE_REQUEST_LABELS
+
+	if doctype == "HR Service Request":
+		return HR_SERVICE_REQUEST_TYPES.get(value, value)
+	if doctype == "Mobile Leave Request":
+		return MOBILE_LEAVE_REQUEST_LABELS.get(value, value)
+	return value
+
+
+def _request_types():
+	"""The type filter's choices: every request type this user may read, with the
+	sub-types of the ones that have a Select of them (service requests, special leave)."""
+	types = []
+	for entry in LEAVE_REGISTRY:
+		doctype = entry[0]
+		if not frappe.db.table_exists(doctype) or not frappe.has_permission(doctype, "read", throw=False):
+			continue
+		kinds = []
+		if entry[5] and _field_type(doctype, entry[5]) == "Select":
+			options = frappe.get_meta(doctype).get_field(entry[5]).options or ""
+			kinds = [
+				{"value": option, "label": _kind_label(doctype, entry, option)}
+				for option in (line.strip() for line in options.split("\n"))
+				if option
+			]
+		types.append({"doctype": doctype, "label": entry[1], "kinds": kinds})
+	return types
+
+
+def _inbox_records(doctype, fields, states, limit, filters=None, or_filters=None):
 	"""The newest `limit` rows, plus every row still in a state this user acts in.
 
 	The second query is what keeps an old request that is still waiting from
 	falling past the cap; it is bounded by how many requests are open, not by
 	the doctype's history.
 	"""
-	records = frappe.get_list(doctype, fields=fields, order_by="creation desc", limit_page_length=limit)
+	filters = filters or []
+	or_filters = or_filters or None
+	records = frappe.get_list(
+		doctype, fields=fields, filters=filters, or_filters=or_filters, order_by="creation desc", limit_page_length=limit
+	)
 	if get_workflow_name(doctype):
 		open_filter = {"workflow_state": ["in", list(states)]} if states else None
 	else:
@@ -1459,7 +1546,12 @@ def _inbox_records(doctype, fields, states, limit):
 		records += [
 			record
 			for record in frappe.get_list(
-				doctype, fields=fields, filters=open_filter, order_by="creation desc", limit_page_length=0
+				doctype,
+				fields=fields,
+				filters=filters + [[key, *(value if isinstance(value, list) else ["=", value])] for key, value in open_filter.items()],
+				or_filters=or_filters,
+				order_by="creation desc",
+				limit_page_length=0,
 			)
 			if record.get("name") not in seen
 		]

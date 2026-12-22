@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<style>
+	/* The attachment slot (58mm below the page top, 20mm above its foot) must stay in step
+	   with SLOT_TOP and SLOT_BOTTOM in request_print.py, which lays PDF pages into it. */
+	body { margin: 0; font-family: Tahoma, Arial, "DejaVu Sans", sans-serif; color: #1a1a1a; }
+	@page { size: A4; margin: 12mm 15mm; }
+	.page { position: relative; height: 272mm; overflow: hidden; direction: rtl; text-align: right; font-size: 13px; line-height: 1.7; page-break-after: always; }
+	.page:last-child { page-break-after: auto; }
+	.letterhead { direction: ltr; }
+	.letterfoot { position: absolute; bottom: 0; left: 0; right: 0; direction: ltr; line-height: 1.4; }
+	.title { text-align: center; font-size: 20px; font-weight: bold; margin: 14px 0 4px; }
+	.subtitle { text-align: center; font-size: 14px; color: #444; margin-bottom: 14px; }
+	.meta { display: flex; justify-content: space-between; font-size: 12px; color: #444; margin-bottom: 10px; }
+	h3 { font-size: 14px; margin: 14px 0 6px; padding-bottom: 3px; border-bottom: 2px solid #333; }
+	table.grid { width: 100%; border-collapse: collapse; }
+	table.grid td, table.grid th { border: 1px solid #999; padding: 4px 8px; vertical-align: top; }
+	table.grid th { background: #f0f0f0; font-weight: bold; text-align: right; }
+	table.grid td.key { background: #f7f7f7; width: 20%; font-weight: bold; }
+	.signatures { width: 100%; margin-top: 26px; }
+	.signatures td { width: 33%; text-align: center; vertical-align: top; padding-top: 28px; }
+	.line { display: inline-block; width: 150px; border-bottom: 1px solid #333; margin-bottom: 4px; }
+	.footnote { position: absolute; bottom: 22mm; left: 0; right: 0; font-size: 10px; color: #777; }
+	.caption { position: absolute; top: 50mm; left: 0; right: 0; font-size: 12px; font-weight: bold; }
+	.slot { position: absolute; top: 58mm; bottom: 20mm; left: 0; right: 0; text-align: center; }
+	.slot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+</style>
+</head>
+<body>
+
+<div class="page">
+	{% if letter_head %}<div class="letterhead">{{ letter_head }}</div>{% endif %}
+	<div class="title">{{ title | e }}</div>
+	{% if kind %}<div class="subtitle">{{ kind | e }}</div>{% endif %}
+	<div class="meta"><span>رقم الطلب: <strong>{{ doc.name | e }}</strong></span><span>تاريخ الطلب: {{ created_on }}</span><span>الحالة: <strong>{{ state | e }}</strong></span></div>
+
+	<h3>بيانات الموظف</h3>
+	<table class="grid">
+		<tr><td class="key">اسم الموظف</td><td>{{ employee.employee_name | e }}</td><td class="key">الرقم الوظيفي</td><td>{{ employee.name | e }}</td></tr>
+		<tr><td class="key">الإدارة</td><td>{{ (employee.department or "—") | e }}</td><td class="key">المسمى الوظيفي</td><td>{{ (employee.designation or "—") | e }}</td></tr>
+		<tr><td class="key">الشركة</td><td colspan="3">{{ employee.company_name | e }}</td></tr>
+	</table>
+
+	<h3>تفاصيل الطلب</h3>
+	<table class="grid">
+		{% for line in details %}<tr>{% for row in line %}<td class="key">{{ row.label | e }}</td><td{% if line | length == 1 %} colspan="3"{% endif %}>{{ row.value | e }}</td>{% endfor %}</tr>{% endfor %}
+		{% if not details %}<tr><td>—</td></tr>{% endif %}
+	</table>
+
+	{% if trail %}
+	<h3>مسار الاعتماد</h3>
+	<table class="grid">
+		<tr><th>المرحلة</th><th>بواسطة</th><th>التاريخ</th></tr>
+		{% for step in trail %}<tr><td>{{ step.state | e }}</td><td>{{ step.by | e }}</td><td>{{ step.on }}</td></tr>{% endfor %}
+	</table>
+	{% endif %}
+
+	{% if attachments %}
+	<h3>المرفقات ({{ attachments | length }})</h3>
+	<div>{% for a in attachments %}{{ loop.index }}. {{ a.name | e }}{% if a.missing %} <strong>(الملف غير موجود على الخادم)</strong>{% elif not a.printable %} (لا يمكن طباعته، يُفتح من النظام){% endif %}{% if not loop.last %}&nbsp;&nbsp;·&nbsp;&nbsp;{% endif %}{% endfor %}</div>
+	{% endif %}
+
+	<table class="signatures"><tr>
+		<td><span class="line"></span><br>توقيع الموظف</td>
+		<td><span class="line"></span><br>الموارد البشرية</td>
+		<td><span class="line"></span><br>الاعتماد</td>
+	</tr></table>
+
+	<div class="footnote">طُبع بواسطة {{ printed_by | e }} في {{ printed_on }}</div>
+	{% if letter_foot %}<div class="letterfoot">{{ letter_foot }}</div>{% endif %}
+</div>
+
+{% for image in images %}
+<div class="page">
+	{% if letter_head %}<div class="letterhead">{{ letter_head }}</div>{% endif %}
+	<div class="caption">مرفق الطلب {{ doc.name | e }}: {{ image.name | e }}</div>
+	<div class="slot"><img src="{{ image.src }}"></div>
+	{% if letter_foot %}<div class="letterfoot">{{ letter_foot }}</div>{% endif %}
+</div>
+{% endfor %}
+
+{% for name in pdf_slots %}
+<div class="page">
+	{% if letter_head %}<div class="letterhead">{{ letter_head }}</div>{% endif %}
+	<div class="caption">مرفق الطلب {{ doc.name | e }}: {{ name | e }}</div>
+	{% if letter_foot %}<div class="letterfoot">{{ letter_foot }}</div>{% endif %}
+</div>
+{% endfor %}
+
+</body>
+</html>

@@ -9,11 +9,14 @@ payroll and contract permissions employees lack, so download_hr_document is the 
 way out, and it decides who may have each one.
 """
 
+import base64
+import mimetypes
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import unquote
 
 import frappe
 from frappe import _
@@ -218,7 +221,7 @@ def _html_to_pdf(html):
 		source = os.path.join(folder, "document.html")
 		target = os.path.join(folder, "document.pdf")
 		with open(source, "w", encoding="utf-8") as file:
-			file.write(scrub_urls(html))
+			file.write(scrub_urls(_inline_site_images(html)))
 		subprocess.run(
 			[
 				chrome,
@@ -238,6 +241,24 @@ def _html_to_pdf(html):
 		)
 		with open(target, "rb") as file:
 			return file.read()
+
+
+def _inline_site_images(html):
+	"""Embed the site's own images (the letterhead logo) so the PDF never depends on
+	Chrome reaching the site over the network. An image missing on disk is left as is."""
+
+	def embed(match):
+		url = unquote(match.group(2))
+		folder = "private/files" if url.startswith("/private/files/") else "public/files"
+		root = os.path.realpath(frappe.get_site_path(folder))
+		path = os.path.realpath(os.path.join(root, os.path.basename(url)))
+		mime = mimetypes.guess_type(path)[0]
+		if not path.startswith(root + os.sep) or not mime or not mime.startswith("image/") or not os.path.isfile(path):
+			return match.group(0)
+		with open(path, "rb") as file:
+			return f"{match.group(1)}data:{mime};base64,{base64.b64encode(file.read()).decode()}"
+
+	return re.sub(r"""(<img\b[^>]*?\ssrc=["'])(/(?:private/)?files/[^"'?#]+)""", embed, html)
 
 
 def _chrome_binary():
