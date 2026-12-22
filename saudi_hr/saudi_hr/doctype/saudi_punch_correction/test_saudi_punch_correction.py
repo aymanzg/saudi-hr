@@ -428,6 +428,60 @@ class TestSaudiPunchCorrection(FrappeTestCase):
 				frappe.db.get_value(doc.doctype, doc.name, ["docstatus", "applied"]), (1, 1)
 			)
 
+	def _forgot_to_check_in(self):
+		"""The employee forgot to check in, so the one punch they made on leaving,
+		at 18:09, was recorded as the day's check-in and there is no check-out."""
+		frappe.db.set_value("Saudi Employee Checkin", self.punch, "time", f"{self.day} 18:09:00")
+		frappe.delete_doc("Saudi Employee Checkin", self.punch_out, force=True, ignore_permissions=True)
+
+	def test_a_check_out_before_the_recorded_check_in_is_refused_when_filed(self):
+		"""It used to pass every approval and fail only at the GM's."""
+		self._forgot_to_check_in()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "18:09"):
+			self._insert(corrected_in_time=None, corrected_out_time="18:00:00")
+
+	def test_one_request_can_fix_a_forgotten_check_in_and_its_check_out(self):
+		self._forgot_to_check_in()
+		doc = self._insert(corrected_in_time="08:00:00", corrected_out_time="18:00:00")
+		self._approve(doc)
+
+		day = frappe.db.get_value(
+			"Saudi Daily Attendance",
+			{"employee": self.employee, "attendance_date": self.day},
+			["in_time", "out_time"],
+			as_dict=True,
+		)
+		self.assertEqual(get_datetime(day.in_time).strftime("%H:%M"), "08:00")
+		self.assertEqual(get_datetime(day.out_time).strftime("%H:%M"), "18:00")
+
+	def test_a_check_out_waits_for_its_separately_filed_check_in(self):
+		self._forgot_to_check_in()
+		check_in = self._insert(corrected_in_time="08:00:00")
+		check_out = self._insert(corrected_in_time=None, corrected_out_time="18:00:00")
+
+		# approving the check-out first names the request to approve before it;
+		# a refused approval is rolled back, as the web request would be
+		frappe.db.savepoint("check_out_first")
+		with self.assertRaisesRegex(frappe.ValidationError, check_in.name):
+			self._approve(check_out)
+		frappe.db.rollback(save_point="check_out_first")
+
+		self._approve(check_in)
+		self._approve(check_out)
+		self.assertEqual(self._punch_time(), "08:00:00")
+		self.assertEqual(
+			frappe.db.get_value(check_out.doctype, check_out.name, ["docstatus", "applied"]), (1, 1)
+		)
+
+	def test_a_request_that_cannot_apply_can_still_be_rejected(self):
+		self._forgot_to_check_in()
+		doc = self._request(corrected_in_time=None, corrected_out_time="18:00:00", name="probe")
+		doc.punch = self.punch
+		doc.workflow_state = "Rejected by GM"
+
+		doc._validate_out_after_in()
+
 	def test_a_submitted_request_parked_at_gm_approved_is_completed(self):
 		doc = self._insert()
 		frappe.db.set_value(

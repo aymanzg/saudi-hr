@@ -8,6 +8,7 @@ from saudi_hr.saudi_hr.attendance_policy import (
 	resolve_mobile_attendance_policy,
 )
 from saudi_hr.saudi_hr.utils import assert_employee_record_access
+from saudi_hr.saudi_hr.workflow_catalogue import state_bucket
 
 APPROVED_STATE = "Completed"
 
@@ -40,6 +41,7 @@ class SaudiPunchCorrection(Document):
 		self._resolve_daily_attendance()
 		self._validate_not_already_corrected()
 		self._require_a_corrected_time()
+		self._validate_out_after_in()
 		# an edit after approval should not leave a stale punch behind
 		self._apply_correction_if_approved()
 
@@ -178,6 +180,83 @@ class SaudiPunchCorrection(Document):
 			  "الرجاء تحديد وقت الحضور أو الخروج الصحيح."),
 			title=_("Corrected Time Required / الوقت الصحيح مطلوب"),
 		)
+
+	def _validate_out_after_in(self, applying=False):
+		"""Refuse, when filed and at every approval, a request that would leave the
+		day checking out before it checked in.
+
+		The common case: an employee forgets to check in, so the one punch they make
+		when leaving is recorded as the day's check-in. A request that then fixes only
+		the check-out puts it before that punch, and the day's attendance refuses it.
+		That used to surface only at the final approval, after the whole chain had
+		signed it off; now the employee is told at once to give the check-in too.
+
+		A request filed separately for the check-in of the same day is taken into
+		account, but the check-in has to be approved first, so the final approval of
+		the check-out says which request to approve.
+		"""
+		if not (self.employee and self.attendance_date) or self.applied:
+			return
+		if state_bucket(self.workflow_state) in ("rejected", "cancelled") or self.docstatus == 2:
+			return
+
+		in_time = self._corrected_datetime("corrected_in_time") or self._punch_time(self.punch)
+		out_time = self._corrected_datetime("corrected_out_time") or self._punch_time(self.punch_out)
+		if not (in_time and out_time) or get_datetime(out_time) > get_datetime(in_time):
+			return
+
+		sibling = None if self._real_corrected_time("corrected_in_time") else self._pending_check_in_correction(out_time)
+		# The workflow may set the final state only after validate, so the last
+		# approval is also checked from _apply_correction_if_approved, just
+		# before the punches move.
+		if sibling and not (applying or self.workflow_state == APPROVED_STATE):
+			return
+		if sibling:
+			frappe.throw(
+				_("The check-in of {0} is corrected by request {1}, which is not approved yet. "
+				  "Approve {1} first, then this request.<br>"
+				  "تصحيح وقت الحضور لهذا اليوم في الطلب {1} ولم يُعتمد بعد. اعتمد الطلب {1} أولاً ثم هذا الطلب.").format(
+					frappe.bold(self.attendance_date), frappe.bold(sibling)
+				),
+				title=_("Approve the Check-in First / اعتمد تصحيح الحضور أولاً"),
+			)
+		frappe.throw(
+			_("The check-out time ({0}) is not after the check-in time ({1}) on {2}. "
+			  "If you forgot to check in, the punch you made when leaving was recorded as the check-in: "
+			  "enter the correct check-in time in this request as well.<br>"
+			  "وقت الخروج ({0}) ليس بعد وقت الحضور ({1}) في يوم {2}. "
+			  "إذا نسيت تسجيل الحضور فقد سُجلت بصمة خروجك كبصمة حضور، فأدخل وقت الحضور الصحيح في نفس الطلب.").format(
+				get_datetime(out_time).strftime("%H:%M"),
+				get_datetime(in_time).strftime("%H:%M"),
+				frappe.bold(self.attendance_date),
+			),
+			title=_("Check-out Before Check-in / الخروج قبل الحضور"),
+		)
+
+	def _punch_time(self, punch):
+		return frappe.db.get_value("Saudi Employee Checkin", punch, "time") if punch else None
+
+	def _pending_check_in_correction(self, out_time):
+		"""Another live request for this day whose check-in would come before out_time."""
+		names = frappe.get_all(
+			"Saudi Punch Correction",
+			filters={
+				"employee": self.employee,
+				"attendance_date": self.attendance_date,
+				"applied": 0,
+				"docstatus": ["<", 2],
+				"name": ["!=", self.name or ""],
+			},
+			pluck="name",
+		)
+		for name in names:
+			other = frappe.get_doc("Saudi Punch Correction", name)
+			if state_bucket(other.workflow_state) in ("rejected", "cancelled"):
+				continue
+			in_time = other._corrected_datetime("corrected_in_time")
+			if in_time and in_time < get_datetime(out_time):
+				return name
+		return None
 
 	def _resolve_daily_attendance(self):
 		if not (self.employee and self.attendance_date):
@@ -337,6 +416,7 @@ class SaudiPunchCorrection(Document):
 		out_time = self._corrected_datetime("corrected_out_time")
 		if not (in_time or out_time):
 			return
+		self._validate_out_after_in(applying=True)
 
 		if in_time:
 			if self.punch:
