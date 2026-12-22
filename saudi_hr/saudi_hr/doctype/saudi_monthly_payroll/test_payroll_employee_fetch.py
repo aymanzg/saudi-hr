@@ -478,6 +478,8 @@ class TestFetchEmployees(unittest.TestCase):
 			self.month = "March / مارس"
 			self.year = 2026
 			self.employees = []
+			self.period_from = "2026-02-21"
+			self.period_to = "2026-03-20"
 			self.total_net_payable = 0.0
 			self.saved = False
 			self.comments = []
@@ -593,6 +595,87 @@ class TestFetchEmployees(unittest.TestCase):
 
 		self.assertEqual(result["count"], 0)
 		self.assertEqual(result["total_net"], 0.0)
+
+
+class TestFetchEmployeesPartialMonth(unittest.TestCase):
+	"""An employee who joins or leaves inside the period is paid for those days only."""
+
+	PERIOD = {"from": "2026-11-21", "to": "2026-12-20"}
+
+	def _run(self, joining=None, relieving=None, basic=5000, housing=1250, transport=500):
+		doc = TestFetchEmployees._FakeDoc()
+		doc.month, doc.year = "December / ديسمبر", 2026
+		doc.period_from, doc.period_to = self.PERIOD["from"], self.PERIOD["to"]
+		employees = [{
+			"name": "EMP-NEW", "employee_name": "موظف جديد", "department": "HR", "company": "amd",
+			"nationality": "Saudi", "date_of_joining": joining, "relieving_date": relieving,
+		}]
+		contracts = [{
+			"employee": "EMP-NEW", "basic_salary": basic, "housing_allowance": housing,
+			"transport_allowance": transport, "other_allowances": 0, "total_salary": basic + housing + transport,
+		}]
+		with patch.object(m.frappe, "get_doc", return_value=doc), \
+		     patch.object(m.frappe, "has_permission"), \
+		     patch.object(m.frappe, "get_all", return_value=employees), \
+		     patch.object(m.frappe.db, "sql", side_effect=[contracts, [], []]), \
+		     patch.object(m, "_get_employee_fetch_fields",
+		                  return_value=["name", "employee_name", "department", "company", "nationality"]), \
+		     patch.object(m, "get_gosi_rates", return_value={"employee_rate": 10.0}), \
+		     patch.object(m, "is_gosi_company_paid", return_value=False), \
+		     patch.object(m, "get_due_loan_deduction",
+		                  return_value={"loan_deduction": 0, "installment_names": []}), \
+		     patch.object(m, "_get_company_default_cost_center", return_value="Main - AMD"):
+			result = m.fetch_employees("SAU-PAY-TEST")
+		return doc, result
+
+	def test_joining_inside_the_period_pays_only_the_days_worked(self):
+		# 12 Dec to 20 Dec is 9 days: 9/30 of each component.
+		doc, _result = self._run(joining="2026-12-12")
+		row = doc.employees[0]
+		self.assertEqual(row["payable_days"], 9)
+		self.assertEqual(row["basic_salary"], 1500.0)
+		self.assertEqual(row["housing_allowance"], 375.0)
+		self.assertEqual(row["transport_allowance"], 150.0)
+		self.assertEqual(row["gross_salary"], 2025.0)
+		self.assertIn("9 of 30", row["attendance_flags"])
+		self.assertIn("6,750.00", row["attendance_flags"])
+
+	def test_gosi_stays_on_the_full_monthly_wage(self):
+		doc, _result = self._run(joining="2026-12-12")
+		# 10% of the full basic + housing (6250), not of the 9-day share.
+		self.assertEqual(doc.employees[0]["gosi_employee_deduction"], 625.0)
+
+	def test_leaving_inside_the_period_pays_up_to_the_last_day(self):
+		doc, _result = self._run(joining="2020-01-01", relieving="2026-11-30")
+		row = doc.employees[0]
+		self.assertEqual(row["payable_days"], 10)
+		self.assertEqual(row["basic_salary"], round(5000 * 10 / 30, 2))
+
+	def test_employee_employed_all_period_gets_the_full_month(self):
+		doc, _result = self._run(joining="2026-11-21")
+		row = doc.employees[0]
+		self.assertIsNone(row["payable_days"])
+		self.assertEqual(row["basic_salary"], 5000)
+		self.assertEqual(row["attendance_flags"], "")
+
+	def test_employee_joining_after_the_period_gets_no_row(self):
+		doc, result = self._run(joining="2026-12-21")
+		self.assertEqual(doc.employees, [])
+		self.assertIn("موظف جديد", result["warnings"][0])
+
+	def test_daily_wage_of_a_partial_row_is_the_full_daily_wage(self):
+		row = SimpleNamespace(basic_salary=1500.0, transport_allowance=150.0, payable_days=9)
+		self.assertEqual(m._attendance_daily_wage(row), 183.33)  # (5000 + 500) / 30
+		full = SimpleNamespace(basic_salary=5000.0, transport_allowance=500.0, payable_days=0)
+		self.assertEqual(m._attendance_daily_wage(full), 183.33)
+
+	def test_payable_days_never_exceed_thirty(self):
+		period = {"from": "2026-12-01", "to": "2026-12-31"}
+		self.assertEqual(m._payable_days("2026-12-01", "2026-12-31", period), None)
+		self.assertEqual(m._payable_days(None, "2026-12-31", period), None)
+		self.assertEqual(m._payable_days("2026-12-02", None, period), 30)
+		self.assertEqual(m._payable_days("2026-12-31", None, period), 1)
+		self.assertEqual(m._payable_days(None, "2026-11-30", period), 0)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -322,6 +322,8 @@ def fetch_employees(doc_name: str):
 		return {"count": 0, "total_net": 0.0}
 
 	emp_names = [e["name"] for e in employees]
+	period = _resolve_attendance_period(doc)
+	employment = _employment_dates(emp_names)
 
 	# ── جلب بدلات العقود ورواتبها دفعةً واحدة ───────────────────────────────
 	contract_rows = frappe.db.sql(
@@ -390,6 +392,11 @@ def fetch_employees(doc_name: str):
 	skipped_employees = []
 
 	for emp in employees:
+		dates = employment.get(emp["name"], {})
+		payable_days = _payable_days(dates.get("date_of_joining"), dates.get("relieving_date"), period)
+		if payable_days == 0:
+			warnings.append(_get_outside_period_warning(emp.get("employee_name") or emp["name"], dates, period))
+			continue
 		contract = contract_map.get(emp["name"])
 		basic = flt(contract["basic_salary"]) if contract else 0.0
 		if not basic:
@@ -402,14 +409,18 @@ def fetch_employees(doc_name: str):
 		housing = flt(contract["housing_allowance"]) if contract else 0.0
 		transport = flt(contract["transport_allowance"]) if contract else 0.0
 		other = flt(contract["other_allowances"]) if contract else 0.0
+		# GOSI and sick leave are reckoned on the full monthly wage, before the
+		# components are cut down to the days the employee was employed.
+		full_basic = basic
+		full_components = (basic, housing, transport, other)
+		if payable_days:
+			basic, housing, transport, other = (_prorate(value, payable_days) for value in full_components)
 		gross = round(basic + housing + transport + other, 2)
 
 		nationality = _resolve_employee_nationality(emp, nationality_map)
 		if not nationality:
 			warnings.append(_get_unknown_nationality_warning(emp.get("employee_name") or emp["name"]))
-		gosi = _calculate_employee_gosi(
-			emp["name"], nationality, basic, housing, transport, other, month_start
-		)
+		gosi = _calculate_employee_gosi(emp["name"], nationality, *full_components, month_start)
 		gosi_deduction = gosi["deduction"]
 		gosi_company_paid = gosi["company_paid"]
 		gosi_company_paid_amount = gosi["company_paid_amount"]
@@ -418,7 +429,7 @@ def fetch_employees(doc_name: str):
 			sick_map.get(emp["name"], []),
 			month_start,
 			month_end,
-			round(basic / 30, 2),
+			round(full_basic / 30, 2),
 		)
 
 		overtime = round(ot_map.get(emp["name"], 0.0), 2)
@@ -436,6 +447,8 @@ def fetch_employees(doc_name: str):
 			"designation": "",
 			"salary_mode": "",
 			"gosi_registration": "",
+			"payable_days": payable_days,
+			"attendance_flags": _payable_days_flag(payable_days, dates, full_components),
 			"working_days": 0.0,
 			"absence_days": 0.0,
 			"late_hours": 0.0,
@@ -743,10 +756,12 @@ def _build_attendance_deductions(doc, period):
 	for row in doc.employees:
 		if not row.employee:
 			continue
-		counts = _attendance_window_counts(row.employee, period["from"], period["to"])
+		# Days before joining or after leaving are neither worked nor absent.
+		window_from, window_to = _employment_window(row.employee, period)
+		counts = _attendance_window_counts(row.employee, window_from, window_to)
 		daily_wage = _attendance_daily_wage(row)
 
-		approved_absence = _approved_absence_days(row.employee, period["from"], period["to"])
+		approved_absence = _approved_absence_days(row.employee, window_from, window_to)
 		payable_absence = min(flt(counts["absent"]), flt(approved_absence))
 		absence_deduction = round(payable_absence * daily_wage, 2)
 
@@ -796,7 +811,8 @@ def _build_attendance_deductions(doc, period):
 				"violation_days": round(violation_days, 2),
 				"violation_deduction": violation_deduction,
 				"flags": "\n".join(
-					absence_violations["flags"]
+					_payable_days_flags(row)
+					+ absence_violations["flags"]
 					+ _attendance_flags(
 						counts, payable_absence, penalty_days_total, penalty_raw, penalty_cap, daily_wage, late_deduction
 					)
@@ -1005,9 +1021,107 @@ def _procedure_penalty_days(procedure):
 
 
 def _attendance_daily_wage(row):
-	"""Daily wage for attendance deductions and fines: (basic + transport) / 30."""
+	"""Daily wage for attendance deductions and fines: (basic + transport) / 30.
+
+	A row cut down to its payable days holds that many thirtieths of the
+	monthly wage, so dividing by those days gives back the full daily wage.
+	"""
 	monthly = flt(getattr(row, "basic_salary", 0.0)) + flt(getattr(row, "transport_allowance", 0.0))
-	return round(monthly / 30, 2) if flt(getattr(row, "basic_salary", 0.0)) else 0.0
+	days = flt(getattr(row, "payable_days", 0.0)) or PAYROLL_MONTH_DAYS
+	return round(monthly / days, 2) if flt(getattr(row, "basic_salary", 0.0)) else 0.0
+
+
+# ─── Joining / leaving inside the payroll period ───────────────────────────────
+
+PAYROLL_MONTH_DAYS = 30
+
+
+def _employment_dates(employees):
+	"""Joining and relieving dates for the given employees, by employee."""
+	if not employees:
+		return {}
+	rows = frappe.get_all(
+		"Employee",
+		filters={"name": ["in", list(employees)]},
+		fields=["name", "date_of_joining", "relieving_date"],
+		limit_page_length=0,
+	)
+	return {row.get("name"): row for row in rows or [] if isinstance(row, dict) and row.get("name")}
+
+
+def _payable_days(date_of_joining, relieving_date, period):
+	"""Days of the period the employee is paid for.
+
+	None means the whole period (a full month's salary). Otherwise the
+	calendar days from joining (or the period start) to leaving (or the
+	period end), at most 30; 0 when the employee was not employed in it.
+	"""
+	period_from, period_to = getdate(period["from"]), getdate(period["to"])
+	start = max(period_from, getdate(date_of_joining)) if date_of_joining else period_from
+	end = min(period_to, getdate(relieving_date)) if relieving_date else period_to
+	if start == period_from and end == period_to:
+		return None
+	if end < start:
+		return 0
+	return min((end - start).days + 1, PAYROLL_MONTH_DAYS)
+
+
+def _prorate(monthly_amount, payable_days):
+	return round(flt(monthly_amount) * payable_days / PAYROLL_MONTH_DAYS, 2)
+
+
+def _employment_window(employee, period):
+	"""The part of the period between the employee's joining and leaving."""
+	dates = frappe.db.get_value("Employee", employee, ["date_of_joining", "relieving_date"], as_dict=True) or {}
+	start, end = getdate(period["from"]), getdate(period["to"])
+	if dates.get("date_of_joining") and getdate(dates["date_of_joining"]) > start:
+		start = getdate(dates["date_of_joining"])
+	if dates.get("relieving_date") and getdate(dates["relieving_date"]) < end:
+		end = getdate(dates["relieving_date"])
+	if end < start:
+		return getdate(period["from"]), add_days(getdate(period["from"]), -1)
+	return start, end
+
+
+def _payable_days_flag(payable_days, dates, full_components):
+	if not payable_days:
+		return ""
+	return _(
+		"Partial month: paid for {0} of {1} days (joined {2}, left {3}); full monthly salary {4}. / "
+		"راتب جزئي: مستحق عن {0} من {1} يوماً (الالتحاق {2}، المغادرة {3})؛ الراتب الشهري الكامل {4}."
+	).format(
+		_fmt_days(payable_days),
+		PAYROLL_MONTH_DAYS,
+		dates.get("date_of_joining") or "-",
+		dates.get("relieving_date") or "-",
+		f"{round(sum(flt(value) for value in full_components), 2):,.2f}",
+	)
+
+
+def _payable_days_flags(row):
+	"""Keep the partial-month note when attendance rewrites the row's flags."""
+	payable_days = flt(getattr(row, "payable_days", 0.0))
+	if not payable_days:
+		return []
+	monthly = [
+		flt(getattr(row, field, 0.0)) * PAYROLL_MONTH_DAYS / payable_days
+		for field in ("basic_salary", "housing_allowance", "transport_allowance", "other_allowances")
+	]
+	dates = frappe.db.get_value("Employee", row.employee, ["date_of_joining", "relieving_date"], as_dict=True) or {}
+	return [_payable_days_flag(payable_days, dates, monthly)]
+
+
+def _get_outside_period_warning(employee_label, dates, period):
+	return _(
+		"{0} was not employed between {1} and {2} (joined {3}, left {4}), so no salary row was added. / "
+		"{0} لم يكن على رأس العمل بين {1} و{2} (الالتحاق {3}، المغادرة {4})، فلم يُضف له صف راتب."
+	).format(
+		employee_label,
+		period["from"],
+		period["to"],
+		dates.get("date_of_joining") or "-",
+		dates.get("relieving_date") or "-",
+	)
 
 
 def _absence_violation_band(days):

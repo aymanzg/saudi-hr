@@ -86,6 +86,8 @@ class TestSaudiMonthlyPayroll(FrappeTestCase):
 				self.month = "March / مارس"
 				self.year = 2026
 				self.employees = []
+				self.period_from = "2026-02-21"
+				self.period_to = "2026-03-20"
 				self.total_net_payable = 0.0
 				self.saved = False
 				self.comments = []
