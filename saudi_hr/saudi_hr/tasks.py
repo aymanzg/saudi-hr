@@ -2,27 +2,41 @@
 tasks.py — Scheduled Tasks for daily alerts.
 """
 import frappe
-from frappe.utils import today, add_days, getdate
+from frappe.utils import add_days, add_years, getdate, today
 
 
 DEFAULT_ALERT_MILESTONES = (30, 14, 7, 1, 0)
 
 
+CONTRACT_ACTIVE = "Active / نشط"
+CONTRACT_EXPIRED = "Expired / منتهي"
+CONTRACT_SCHEDULED = "Scheduled / مجدول"
+CONTRACT_TERMINATED = "Terminated / مُنهى"
+EMPLOYEE_LEFT = "Left"
+MAX_RENEWALS_PER_RUN = 50
+CONTRACT_RENEWAL_YEARS = 1
+
+
 def sync_contract_statuses(reference_date=None):
-	"""Activate scheduled contracts and expire ended contracts once per day."""
+	"""Activate scheduled contracts, renew or expire ended ones, once per day.
+
+	A fixed-term contract that has ended is renewed for one year at a time
+	unless its employee has left (status Left, or a relieving date on or
+	before the contract's end), so payroll always finds a running contract.
+	"""
 	reference_date = getdate(reference_date or today())
 	contracts = frappe.get_all(
 		"Saudi Employment Contract",
-		filters={"docstatus": 1, "contract_status": ["not in", ["Terminated / مُنهى"]]},
-		fields=["name", "start_date", "end_date", "contract_status"],
+		filters={"docstatus": 1, "contract_status": ["not in", [CONTRACT_TERMINATED]]},
+		fields=["name", "employee", "start_date", "end_date", "contract_status"],
 	)
 	for contract in contracts:
 		if getdate(contract.start_date) > reference_date:
-			status = "Scheduled / مجدول"
+			status = CONTRACT_SCHEDULED
 		elif contract.end_date and getdate(contract.end_date) < reference_date:
-			status = "Expired / منتهي"
+			status = CONTRACT_EXPIRED
 		else:
-			status = "Active / نشط"
+			status = CONTRACT_ACTIVE
 		if contract.contract_status != status:
 			frappe.db.set_value(
 				"Saudi Employment Contract",
@@ -31,6 +45,85 @@ def sync_contract_statuses(reference_date=None):
 				status,
 				update_modified=False,
 			)
+		if status == CONTRACT_EXPIRED:
+			_renew_ended_contract(contract, reference_date)
+
+
+def _renew_ended_contract(contract, reference_date):
+	"""Renew an ended contract until a renewal covers the reference date."""
+	if not _contract_should_renew(contract):
+		return
+	current = contract.name
+	for _attempt in range(MAX_RENEWALS_PER_RUN):
+		frappe.db.savepoint("contract_renewal")
+		try:
+			renewal = _create_contract_renewal(current)
+		except Exception:
+			frappe.db.rollback(save_point="contract_renewal")
+			frappe.log_error(
+				title=f"Contract renewal failed for {current}",
+				message=frappe.get_traceback(),
+			)
+			return
+		if not renewal.end_date or getdate(renewal.end_date) >= reference_date:
+			return
+		current = renewal.name
+
+
+def _contract_should_renew(contract):
+	"""True for the employee's latest ended contract while they still work here."""
+	if not contract.end_date or not contract.employee:
+		return False
+	employee = frappe.db.get_value(
+		"Employee", contract.employee, ["status", "relieving_date"], as_dict=True
+	)
+	if not employee or employee.status == EMPLOYEE_LEFT:
+		return False
+	if employee.relieving_date and getdate(employee.relieving_date) <= getdate(contract.end_date):
+		return False
+	# A later contract (renewed by hand, or already renewed) takes over.
+	later = frappe.db.exists(
+		"Saudi Employment Contract",
+		{
+			"employee": contract.employee,
+			"docstatus": ["<", 2],
+			"name": ["!=", contract.name],
+			"start_date": [">", contract.end_date],
+		},
+	)
+	return not later
+
+
+def _create_contract_renewal(contract_name):
+	"""Submit a copy of the contract for one year, starting the next day.
+
+	One year rather than the old contract's length: imported contracts often
+	start on the joining date, which would renew them for many years.
+	"""
+	source = frappe.get_doc("Saudi Employment Contract", contract_name)
+	start, end = getdate(source.start_date), getdate(source.end_date)
+	new_start = add_days(end, 1)
+	new_end = add_days(add_years(new_start, CONTRACT_RENEWAL_YEARS), -1)
+
+	renewal = frappe.copy_doc(source)
+	renewal.start_date = new_start
+	renewal.end_date = new_end
+	renewal.renewed_from = source.name
+	renewal.contract_status = CONTRACT_ACTIVE
+	# Probation belongs to the first contract only (Art. 54).
+	renewal.probation_period_days = 0
+	renewal.probation_extended = 0
+	renewal.extended_probation_days = 0
+	renewal.probation_end_date = None
+	renewal.flags.ignore_permissions = True
+	renewal.insert()
+	renewal.submit()
+	renewal.add_comment(
+		"Info",
+		f"Renewed automatically from {source.name} ({start} to {end}). / "
+		f"تم التجديد تلقائياً من العقد {source.name} ({start} إلى {end}).",
+	)
+	return renewal
 
 
 def _get_saudi_hr_settings():

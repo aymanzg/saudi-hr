@@ -20,6 +20,7 @@
   "column_break_2",
   "start_date",
   "end_date",
+  "renewed_from",
   "probation_section",
   "probation_period_days",
   "probation_end_date",
@@ -137,6 +138,15 @@
    "fieldtype": "Date",
    "in_list_view": 1,
    "label": "End Date / تاريخ الانتهاء"
+  },
+  {
+   "fieldname": "renewed_from",
+   "fieldtype": "Link",
+   "options": "Saudi Employment Contract",
+   "label": "Renewed From / مجدد من",
+   "description": "Set when the contract was renewed automatically at the end of the previous one.<br>يُعبأ عند تجديد العقد تلقائياً بعد انتهاء العقد السابق.",
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "probation_section",
@@ -310,7 +320,7 @@
    "link_fieldname": "employee"
   }
  ],
- "modified": "2026-03-17 00:00:00.000000",
+ "modified": "2026-12-22 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Saudi HR",
  "name": "Saudi Employment Contract",
