@@ -1050,11 +1050,13 @@ def _employment_dates(employees):
 
 
 def _payable_days(date_of_joining, relieving_date, period):
-	"""Days of the period the employee is paid for.
+	"""Days of the period the employee is paid for, on a 30-day month.
 
 	None means the whole period (a full month's salary). Otherwise the
-	calendar days from joining (or the period start) to leaving (or the
-	period end), at most 30; 0 when the employee was not employed in it.
+	days from joining (or the period start) to leaving (or the period end)
+	counted as if every month had 30 days, so a 31-day month or a short
+	February never changes the result; 0 when the employee was not employed
+	in the period.
 	"""
 	period_from, period_to = getdate(period["from"]), getdate(period["to"])
 	start = max(period_from, getdate(date_of_joining)) if date_of_joining else period_from
@@ -1063,7 +1065,27 @@ def _payable_days(date_of_joining, relieving_date, period):
 		return None
 	if end < start:
 		return 0
-	return min((end - start).days + 1, PAYROLL_MONTH_DAYS)
+	return max(1, min(_days_30(start, end), PAYROLL_MONTH_DAYS))
+
+
+def _day_of_30_day_month(date):
+	"""The day number in a 30-day month: the 31st and the end of February are day 30."""
+	import calendar as _cal
+
+	if date.day == 31 or (date.month == 2 and date.day == _cal.monthrange(date.year, 2)[1]):
+		return 30
+	return date.day
+
+
+def _days_30(start, end):
+	"""Days from start to end inclusive, counting every month as 30 days."""
+	return (
+		(end.year - start.year) * 360
+		+ (end.month - start.month) * 30
+		+ _day_of_30_day_month(end)
+		- _day_of_30_day_month(start)
+		+ 1
+	)
 
 
 def _prorate(monthly_amount, payable_days):

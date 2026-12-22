@@ -680,13 +680,32 @@ class TestFetchEmployeesPartialMonth(unittest.TestCase):
 		full = SimpleNamespace(basic_salary=5000.0, transport_allowance=500.0, payable_days=0)
 		self.assertEqual(m._attendance_daily_wage(full), 183.33)
 
-	def test_payable_days_never_exceed_thirty(self):
+	def test_a_31_day_month_counts_as_30(self):
 		period = {"from": "2026-12-01", "to": "2026-12-31"}
 		self.assertEqual(m._payable_days("2026-12-01", "2026-12-31", period), None)
 		self.assertEqual(m._payable_days(None, "2026-12-31", period), None)
-		self.assertEqual(m._payable_days("2026-12-02", None, period), 30)
+		# One day missed out of the month: 29 of 30, as in any month.
+		self.assertEqual(m._payable_days("2026-12-02", None, period), 29)
 		self.assertEqual(m._payable_days("2026-12-31", None, period), 1)
 		self.assertEqual(m._payable_days(None, "2026-11-30", period), 0)
+		# 21 Dec to 20 Jan is 31 days; joining on the 25th misses 4 of them.
+		long_period = {"from": "2026-12-21", "to": "2027-01-20"}
+		self.assertEqual(m._payable_days("2026-12-25", None, long_period), 26)
+
+	def test_february_counts_as_30(self):
+		feb = {"from": "2027-02-01", "to": "2027-02-28"}
+		self.assertEqual(m._payable_days("2027-02-02", None, feb), 29)
+		self.assertEqual(m._payable_days(None, "2027-02-14", feb), 14)
+		# 21 Feb to 20 Mar is 28 days; joining on the 25th misses 4 of them.
+		period = {"from": "2027-02-21", "to": "2027-03-20"}
+		self.assertEqual(m._payable_days("2027-02-25", None, period), 26)
+		leap = {"from": "2028-02-21", "to": "2028-03-20"}
+		self.assertEqual(m._payable_days("2028-02-25", None, leap), 26)
+
+	def test_the_reported_case_is_nine_days(self):
+		period = {"from": "2026-11-21", "to": "2026-12-20"}
+		self.assertEqual(m._payable_days("2026-12-12", None, period), 9)
+		self.assertEqual(m._payable_days("2026-11-29", None, period), 22)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
