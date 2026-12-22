@@ -409,8 +409,8 @@ def fetch_employees(doc_name: str):
 		housing = flt(contract["housing_allowance"]) if contract else 0.0
 		transport = flt(contract["transport_allowance"]) if contract else 0.0
 		other = flt(contract["other_allowances"]) if contract else 0.0
-		# GOSI and sick leave are reckoned on the full monthly wage, before the
-		# components are cut down to the days the employee was employed.
+		# GOSI (capped on the monthly wage, then cut to the payable days) and
+		# sick leave are reckoned from the full monthly wage.
 		full_basic = basic
 		full_components = (basic, housing, transport, other)
 		if payable_days:
@@ -420,7 +420,7 @@ def fetch_employees(doc_name: str):
 		nationality = _resolve_employee_nationality(emp, nationality_map)
 		if not nationality:
 			warnings.append(_get_unknown_nationality_warning(emp.get("employee_name") or emp["name"]))
-		gosi = _calculate_employee_gosi(emp["name"], nationality, *full_components, month_start)
+		gosi = _calculate_employee_gosi(emp["name"], nationality, *full_components, month_start, payable_days)
 		gosi_deduction = gosi["deduction"]
 		gosi_company_paid = gosi["company_paid"]
 		gosi_company_paid_amount = gosi["company_paid_amount"]
@@ -2707,10 +2707,13 @@ def _calculate_employee_gosi(
 	transport,
 	other,
 	as_on_date,
+	payable_days=None,
 ) -> dict:
 	"""احتساب اشتراك التأمينات للموظف مع دعم تحمّل الشركة والتقريب لريال كامل.
 
-	- الوعاء: الأساسي + بدل السكن (راجع get_gosi_base).
+	- الوعاء: الأساسي + بدل السكن (راجع get_gosi_base) من الأجر الشهري الكامل،
+	  فيُطبَّق الحد الأعلى للوعاء على الشهر ثم يُحتسب الاشتراك بنسبة أيام
+	  الاستحقاق عند الالتحاق أو المغادرة خلال الفترة.
 	- النسبة: نسبة الموظف من الإعدادات أو المخصّصة على سجله.
 	- إذا كانت الشركة تتحمّل الاشتراك: لا يُخصم من الأجر وتُسجَّل الحصة.
 	"""
@@ -2721,7 +2724,8 @@ def _calculate_employee_gosi(
 	gosi_rate = flt(
 		get_gosi_rates(nationality, employee=employee, as_on_date=as_on_date).get("employee_rate")
 	)
-	computed = round_gosi_amount(gosi_base * gosi_rate / 100)
+	share = flt(payable_days) / PAYROLL_MONTH_DAYS if payable_days else 1.0
+	computed = round_gosi_amount(gosi_base * gosi_rate / 100 * share)
 	company_paid = is_gosi_company_paid(employee)
 	return {
 		"rate": gosi_rate,

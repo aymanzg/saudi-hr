@@ -640,9 +640,20 @@ class TestFetchEmployeesPartialMonth(unittest.TestCase):
 		self.assertIn("9 of 30", row["attendance_flags"])
 		self.assertIn("6,750.00", row["attendance_flags"])
 
-	def test_gosi_stays_on_the_full_monthly_wage(self):
+	def test_gosi_is_cut_to_the_payable_days(self):
 		doc, _result = self._run(joining="2026-12-12")
-		# 10% of the full basic + housing (6250), not of the 9-day share.
+		# 10% of basic + housing (6250) for 9 of 30 days = 187.5, rounded to 188.
+		self.assertEqual(doc.employees[0]["gosi_employee_deduction"], 188.0)
+
+	def test_gosi_cap_applies_to_the_month_before_the_days(self):
+		with patch.object(m, "get_gosi_base", return_value=45000.0) as base:
+			doc, _result = self._run(joining="2026-12-12", basic=60000, housing=0)
+		# The capped monthly base (45000) is used, not the 9-day wage (18000).
+		self.assertEqual(base.call_args.args[0], 60000)
+		self.assertEqual(doc.employees[0]["gosi_employee_deduction"], 1350.0)
+
+	def test_full_month_gosi_is_unchanged(self):
+		doc, _result = self._run(joining="2020-01-01")
 		self.assertEqual(doc.employees[0]["gosi_employee_deduction"], 625.0)
 
 	def test_leaving_inside_the_period_pays_up_to_the_last_day(self):
