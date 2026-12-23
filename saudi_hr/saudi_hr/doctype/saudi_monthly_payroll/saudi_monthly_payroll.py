@@ -443,8 +443,9 @@ def fetch_employees(doc_name: str):
 			"employee_name": emp.get("employee_name", ""),
 			"department": emp.get("department", ""),
 			"nationality": nationality,
+			"payroll_employee_id": _employee_number(emp),
 			"work_location": "",
-			"designation": "",
+			"designation": emp.get("designation") or "",
 			"salary_mode": "",
 			"gosi_registration": "",
 			"payable_days": payable_days,
@@ -1674,6 +1675,31 @@ def download_payroll_detail_sheet(doc_name: str):
 	}
 
 
+def _employee_number(emp: dict) -> str:
+	"""The employee's number for payroll sheets, falling back to the record ID."""
+	return cstr(emp.get("employee_number") or emp.get("name") or "").strip()
+
+
+def _detail_sheet_employee_info(rows) -> dict[str, dict]:
+	"""Employee number and designation for rows that do not carry them."""
+	missing = [
+		row.get("employee")
+		for row in rows
+		if row.get("employee")
+		and not (cstr(row.get("payroll_employee_id") or "").strip() and cstr(row.get("designation") or "").strip())
+	]
+	if not missing:
+		return {}
+	fields = [f for f in ("name", "employee_number", "designation") if f == "name" or frappe.get_meta("Employee").has_field(f)]
+	info = {}
+	for employee in frappe.get_all("Employee", filters={"name": ["in", missing]}, fields=fields, limit_page_length=0):
+		info[employee.name] = {
+			"payroll_employee_id": _employee_number(employee),
+			"designation": employee.get("designation") or "",
+		}
+	return info
+
+
 def _payroll_adjustments_by_employee(doc) -> dict[str, dict]:
 	"""مجموع بنود التعديل لكل موظف، بنفس منطق إعادة احتساب الصفوف."""
 	adjustments = {}
@@ -1699,6 +1725,7 @@ def _build_payroll_detail_sheet_workbook(doc) -> BytesIO:
 		)
 
 	adjustments = _payroll_adjustments_by_employee(doc)
+	employee_info = _detail_sheet_employee_info(rows)
 	column_count = len(PAYROLL_DETAIL_SHEET_COLUMNS)
 	header_row = 3
 	first_data_row = header_row + 1
@@ -1740,6 +1767,9 @@ def _build_payroll_detail_sheet_workbook(doc) -> BytesIO:
 				value = offset + 1
 			elif key == "_department":
 				value = cstr(row.get("department") or row.get("workbook_department") or "").strip()
+			elif key in ("payroll_employee_id", "designation") and not cstr(row.get(key) or "").strip():
+				# Rows built by Fetch Employees before it copied these from the employee.
+				value = cstr(employee_info.get(row.get("employee") or "", {}).get(key) or "").strip()
 			elif key == "_adjustment_additions":
 				value = flt(adj.get("additions"), 2)
 			elif key == "_adjustment_deductions":
@@ -2822,8 +2852,9 @@ def _build_employee_row(emp: dict, month: str, year: int) -> dict:
 		"department": emp.get("department", ""),
 		"cost_center": _get_company_default_cost_center(emp.get("company") or ""),
 		"nationality": nationality,
+		"payroll_employee_id": _employee_number(emp),
 		"work_location": "",
-		"designation": "",
+		"designation": emp.get("designation") or "",
 		"salary_mode": "",
 		"gosi_registration": "",
 		"working_days": 0.0,
@@ -4077,7 +4108,7 @@ def _month_name_to_num(month_label: str) -> int:
 def _get_employee_fetch_fields() -> list[str]:
 	fields = ["name", "employee_name", "department", "company"]
 	meta = frappe.get_meta("Employee")
-	for fieldname in ("nationality", "custom_nationality"):
+	for fieldname in ("employee_number", "designation", "nationality", "custom_nationality"):
 		if meta.has_field(fieldname):
 			fields.append(fieldname)
 	return fields

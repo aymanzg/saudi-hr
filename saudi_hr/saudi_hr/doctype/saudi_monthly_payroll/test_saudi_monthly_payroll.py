@@ -2285,6 +2285,24 @@ class TestSaudiMonthlyPayroll(FrappeTestCase):
 		self.assertEqual(sheet.cell(row=6, column=col["صافي الراتب"]).value, 5419.37)
 		self.assertIsNone(sheet.cell(row=6, column=col["م"]).value)
 
+	def test_detail_sheet_fills_a_missing_employee_number_from_the_employee(self):
+		rows = [
+			{"employee": "EMP-1", "payroll_employee_id": "W-7", "designation": "Driver", "employee_name": "A", "net_salary": 1},
+			{"employee": "EMP-2", "employee_name": "B", "net_salary": 1},
+		]
+		doc = SimpleNamespace(name="SAU-PAY-2026-0009", company="amd", period_label="", period_from=None,
+			period_to=None, employees=rows, adjustment_items=[])
+		employees = [frappe._dict(name="EMP-2", employee_number="202", designation="Accountant")]
+		with patch.object(payroll_module.frappe, "get_all", return_value=employees) as get_all:
+			sheet = load_workbook(payroll_module._build_payroll_detail_sheet_workbook(doc)).active
+		columns = payroll_module.PAYROLL_DETAIL_SHEET_COLUMNS
+		col = {header: index for index, (header, _key, _numeric) in enumerate(columns, start=1)}
+		self.assertEqual(get_all.call_args.kwargs["filters"], {"name": ["in", ["EMP-2"]]})
+		self.assertEqual(sheet.cell(row=4, column=col["الرقم الوظيفي"]).value, "W-7")
+		self.assertEqual(sheet.cell(row=4, column=col["المسمى الوظيفي"]).value, "Driver")
+		self.assertEqual(sheet.cell(row=5, column=col["الرقم الوظيفي"]).value, "202")
+		self.assertEqual(sheet.cell(row=5, column=col["المسمى الوظيفي"]).value, "Accountant")
+
 	def test_build_payroll_detail_sheet_throws_when_empty(self):
 		doc = SimpleNamespace(name="SAU-PAY-2026-0002", employees=[])
 		with self.assertRaises(frappe.ValidationError):

@@ -640,6 +640,14 @@ class TestFetchEmployeesPartialMonth(unittest.TestCase):
 		self.assertIn("9 of 30", row["attendance_flags"])
 		self.assertIn("6,750.00", row["attendance_flags"])
 
+	def test_fetch_copies_the_employee_number_and_designation(self):
+		doc, _result = self._run(joining="2020-01-01")
+		row = doc.employees[0]
+		# No employee_number on the record: the employee ID stands in for it.
+		self.assertEqual(row["payroll_employee_id"], "EMP-NEW")
+		self.assertEqual(row["designation"], "")
+		self.assertEqual(m._employee_number({"name": "HR-EMP-1", "employee_number": " 305 "}), "305")
+
 	def test_gosi_is_cut_to_the_payable_days(self):
 		doc, _result = self._run(joining="2026-12-12")
 		# 10% of basic + housing (6250) for 9 of 30 days = 187.5, rounded to 188.
